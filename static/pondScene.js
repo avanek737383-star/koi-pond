@@ -464,6 +464,7 @@ export class PondScene {
       uSunColor: { value: new THREE.Color('#fff2d6') },
       uSunDir: { value: new THREE.Vector3(0.35, 0.85, 0.3).normalize() },
       uDaylight: { value: 0.9 },
+      uCalm: { value: 1.0 },
       uRipples: { value: this.rippleSlots },
       uRipplesEnabled: { value: 1.0 },
       uRefractionTex: { value: this.refractionRT.texture },
@@ -492,6 +493,7 @@ export class PondScene {
         uniform vec3 uSunColor;
         uniform vec3 uSunDir;
         uniform float uDaylight;
+        uniform float uCalm;
         uniform vec4 uRipples[${MAX_RIPPLES}];
         uniform float uRipplesEnabled;
         uniform sampler2D uRefractionTex;
@@ -502,8 +504,9 @@ export class PondScene {
         void main() {
           vec2 p = vWorldPos.xz;
           // Gentle continuous surface breeze ripples
-          float nx = sin(p.x * 1.55 + uTime * 1.5) * 0.018 + cos(p.y * 2.1 - uTime * 1.12) * 0.014;
-          float nz = cos(p.y * 1.65 + uTime * 1.25) * 0.018 + sin(p.x * 1.85 + uTime * 0.95) * 0.014;
+          float bt = uTime * uCalm;
+          float nx = sin(p.x * 1.55 + bt * 1.5) * 0.018 + cos(p.y * 2.1 - bt * 1.12) * 0.014;
+          float nz = cos(p.y * 1.65 + bt * 1.25) * 0.018 + sin(p.x * 1.85 + bt * 0.95) * 0.014;
 
           float rippleHighlight = 0.0;
           if (uRipplesEnabled > 0.5) {
@@ -545,17 +548,17 @@ export class PondScene {
           if (uUseRefraction > 0.5) {
             vec2 ndc = vClipPos.xy / max(vClipPos.w, 0.0001);
             vec2 screenUV = ndc * 0.5 + 0.5;
-            vec2 refractedUV = clamp(screenUV + vec2(nx, nz) * 0.22, vec2(0.002), vec2(0.998));
+            vec2 refractedUV = clamp(screenUV + vec2(nx, nz) * mix(0.05, 0.22, uCalm), vec2(0.002), vec2(0.998));
             vec3 underCol = texture2D(uRefractionTex, refractedUV).rgb;
 
             // Blend refracted underwater scene with subtle water surface sheen & ripple glints
             vec3 finalCol = mix(underCol, waterTint, 0.14 + fresnel * 0.36);
             finalCol += uSunColor * spec;
-            finalCol += mix(vec3(0.55, 0.82, 0.98), uSunColor, 0.35) * rippleHighlight * 0.24;
+            finalCol += mix(vec3(0.55, 0.82, 0.98), uSunColor, 0.35) * rippleHighlight * 0.24 * mix(0.35, 1.0, uCalm);
             gl_FragColor = vec4(finalCol, 1.0);
           } else {
             // Underwater ceiling look when viewed from Side View
-            vec3 finalCol = waterTint + uSunColor * (spec * 0.8 + rippleHighlight * 0.22);
+            vec3 finalCol = waterTint + uSunColor * (spec * 0.8 + rippleHighlight * 0.22 * mix(0.35, 1.0, uCalm));
             float alpha = clamp(0.22 + fresnel * 0.4 + rippleHighlight * 0.18, 0.18, 0.68);
             gl_FragColor = vec4(finalCol, alpha);
           }
@@ -641,7 +644,7 @@ export class PondScene {
       side: THREE.DoubleSide,
     });
     const stemMat = new THREE.MeshStandardMaterial({
-      color: 0x356940,
+      color: 0x2a5233,
       roughness: 0.72,
     });
     const petalMat = new THREE.MeshStandardMaterial({
@@ -712,8 +715,8 @@ export class PondScene {
     }
 
     // 3. Bamboo & Cattail Reeds
-    const reedMat = new THREE.MeshStandardMaterial({ color: 0x558c4d, roughness: 0.6 });
-    const bambooMat = new THREE.MeshStandardMaterial({ color: 0x679c4d, roughness: 0.5 });
+    const reedMat = new THREE.MeshStandardMaterial({ color: 0x3d6b3a, roughness: 0.6 });
+    const bambooMat = new THREE.MeshStandardMaterial({ color: 0x4a7a41, roughness: 0.5 });
     const reedHeadMat = new THREE.MeshStandardMaterial({ color: 0x66442d, roughness: 0.88 });
 
     const reedClusters = [
@@ -726,7 +729,7 @@ export class PondScene {
     for (const [cx, cz, count] of reedClusters) {
       for (let i = 0; i < count; i++) {
         const isBamboo = i % 2 === 0;
-        const height = isBamboo ? 3.2 + rng() * 1.4 : 2.4 + rng() * 0.9;
+        const height = isBamboo ? 2.6 + rng() * 1.1 : 2.0 + rng() * 0.8;
         const stalk = new THREE.Group();
         stalk.position.set(
           cx + (rng() - 0.5) * 1.1,
@@ -735,7 +738,7 @@ export class PondScene {
         );
 
         const shaft = new THREE.Mesh(
-          new THREE.CylinderGeometry(isBamboo ? 0.045 : 0.024, isBamboo ? 0.06 : 0.034, height, 8),
+          new THREE.CylinderGeometry(isBamboo ? 0.026 : 0.013, isBamboo ? 0.036 : 0.02, height, 8),
           isBamboo ? bambooMat : reedMat
         );
         shaft.position.y = height * 0.5;
@@ -744,7 +747,7 @@ export class PondScene {
 
         if (!isBamboo) {
           const head = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.052, 0.052, 0.28, 8),
+            new THREE.CylinderGeometry(0.034, 0.034, 0.34, 8),
             reedHeadMat
           );
           head.position.y = height - 0.2;
@@ -883,6 +886,7 @@ export class PondScene {
     this.waterUniforms.uShallowColor.value.copy(finalShallow);
     this.waterUniforms.uDeepColor.value.copy(finalDeep);
     this.waterUniforms.uDaylight.value = 0.35 + d * 0.65;
+    this.waterUniforms.uCalm.value = 0.3 + d * 0.7;
 
     const sunDayCol = new THREE.Color('#fff5e0');
     const sunGoldenCol = new THREE.Color('#ffa258');
