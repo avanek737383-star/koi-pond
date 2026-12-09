@@ -64,7 +64,7 @@ export const POND_STYLES = {
 const MAX_RIPPLES = 16;
 
 function createFloorTexture(style) {
-  const size = 512;
+  const size = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -79,27 +79,105 @@ function createFloorTexture(style) {
     return seed / 4294967296;
   };
 
-  // Smooth river gravel & pebble mosaic
-  for (let i = 0; i < 2000; i++) {
+  const base = new THREE.Color(style.floorBase);
+  const speck1 = new THREE.Color(style.floorSpeck1);
+  const speck2 = new THREE.Color(style.floorSpeck2);
+  const css = (c, a) => `rgba(${Math.round(c.r * 255)}, ${Math.round(c.g * 255)}, ${Math.round(c.b * 255)}, ${a})`;
+
+  // Large soft tonal patches so the bed undulates instead of reading flat
+  for (let i = 0; i < 52; i++) {
     const x = rng() * size;
     const y = rng() * size;
-    const r = 1.6 + rng() * 6.8;
-    ctx.fillStyle = rng() > 0.45 ? style.floorSpeck1 : style.floorSpeck2;
-    ctx.globalAlpha = 0.24 + rng() * 0.34;
+    const r = 90 + rng() * 280;
+    const tone = rng() > 0.5 ? speck1 : speck2;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, css(tone, 0.13));
+    g.addColorStop(1, css(tone, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+
+  // Pebble palette: the style's own tones plus warm/cool stone variants
+  const palette = [
+    speck1.clone(),
+    speck2.clone(),
+    base.clone().offsetHSL(0, 0, 0.05),
+    base.clone().offsetHSL(0, 0, -0.05),
+    speck1.clone().offsetHSL(0.03, 0.06, 0.03),
+    speck2.clone().offsetHSL(-0.03, 0.03, -0.02),
+    speck2.clone().offsetHSL(0.05, 0.04, 0.06),
+  ];
+
+  const drawPebble = (x, y, r, color) => {
+    const squash = 0.66 + rng() * 0.38;
+    const rot = rng() * Math.PI;
+    // Contact shadow the pebble casts on the bed
+    ctx.fillStyle = 'rgba(10, 12, 10, 0.20)';
     ctx.beginPath();
-    ctx.ellipse(x, y, r, r * (0.68 + rng() * 0.36), rng() * Math.PI, 0, Math.PI * 2);
+    ctx.ellipse(x + r * 0.16, y + r * 0.30, r * 1.04, r * squash * 1.04, rot, 0, Math.PI * 2);
+    ctx.fill();
+    // Shaded body: lit from upper-left, darker rim
+    const light = color.clone().offsetHSL(0, 0.01, 0.10 + rng() * 0.05);
+    const dark = color.clone().offsetHSL(0, 0.01, -0.09 - rng() * 0.04);
+    const g = ctx.createRadialGradient(x - r * 0.38, y - r * 0.38, r * 0.1, x, y, r * 1.25);
+    g.addColorStop(0, css(light, 1));
+    g.addColorStop(0.55, css(color, 1));
+    g.addColorStop(1, css(dark, 1));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r, r * squash, rot, 0, Math.PI * 2);
+    ctx.fill();
+    // Small specular kiss so the stone reads wet
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.05 + rng() * 0.09})`;
+    ctx.beginPath();
+    ctx.ellipse(x - r * 0.34, y - r * 0.36, r * 0.30, r * 0.18, rot, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  // Size hierarchy: mostly fine gravel, fewer mid stones, rare larger ones
+  for (let i = 0; i < 950; i++) drawPebble(rng() * size, rng() * size, 1.2 + rng() * 2.2, palette[(rng() * palette.length) | 0]);
+  for (let i = 0; i < 430; i++) drawPebble(rng() * size, rng() * size, 3.2 + rng() * 3.6, palette[(rng() * palette.length) | 0]);
+  for (let i = 0; i < 130; i++) drawPebble(rng() * size, rng() * size, 6.5 + rng() * 6.0, palette[(rng() * palette.length) | 0]);
+
+  // Sand grain over everything, so close-ups still have texture
+  for (let i = 0; i < 5200; i++) {
+    const tone = rng() > 0.5 ? speck1 : speck2;
+    ctx.fillStyle = css(tone, 0.05 + rng() * 0.10);
+    ctx.fillRect(rng() * size, rng() * size, 1.4, 1.4);
+  }
+
+  // Sparse organic litter: soft leaf smudges and a few twig strokes
+  const litter = speck1.clone().offsetHSL(0.06, 0.10, -0.10);
+  for (let i = 0; i < 26; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const r = 7 + rng() * 15;
+    ctx.fillStyle = css(litter, 0.05 + rng() * 0.06);
+    ctx.beginPath();
+    ctx.ellipse(x, y, r, r * (0.4 + rng() * 0.3), rng() * Math.PI, 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.globalAlpha = 1;
+  ctx.strokeStyle = css(litter, 0.16);
+  ctx.lineWidth = 1.6;
+  for (let i = 0; i < 10; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const a = rng() * Math.PI * 2;
+    const len = 18 + rng() * 30;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + Math.cos(a) * len * 0.5, y + Math.sin(a) * len * 0.5 + (rng() * 6 - 3), x + Math.cos(a) * len, y + Math.sin(a) * len);
+    ctx.stroke();
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(9, 9);
+  tex.repeat.set(5, 5);
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
-
 function createLilyPadTexture(baseHex) {
   const size = 256;
   const canvas = document.createElement('canvas');
@@ -409,25 +487,25 @@ export class PondScene {
         void main() {
           vec2 p = vWorldPos.xz;
           // Gentle continuous surface breeze ripples
-          float nx = sin(p.x * 1.55 + uTime * 1.15) * 0.018 + cos(p.y * 2.1 - uTime * 0.85) * 0.014;
-          float nz = cos(p.y * 1.65 + uTime * 0.95) * 0.018 + sin(p.x * 1.85 + uTime * 0.72) * 0.014;
+          float nx = sin(p.x * 1.55 + uTime * 1.5) * 0.018 + cos(p.y * 2.1 - uTime * 1.12) * 0.014;
+          float nz = cos(p.y * 1.65 + uTime * 1.25) * 0.018 + sin(p.x * 1.85 + uTime * 0.95) * 0.014;
 
           float rippleHighlight = 0.0;
           if (uRipplesEnabled > 0.5) {
             for (int i = 0; i < ${MAX_RIPPLES}; i++) {
               vec4 r = uRipples[i];
               float age = uTime - r.z;
-              if (age >= 0.0 && age < 3.8 && r.w > 0.001) {
+              if (age >= 0.0 && age < 1.9 && r.w > 0.001) {
                 vec2 dVec = p - r.xy;
                 float dist = length(dVec);
-                float radius = age * 2.45;
+                float radius = age * 5.2;
                 float band1 = abs(dist - radius);
-                float band2 = abs(dist - (radius - 0.36));
-                float band3 = abs(dist - (radius - 0.72));
+                float band2 = abs(dist - (radius - 0.55));
+                float band3 = abs(dist - (radius - 1.05));
                 float ring1 = exp(-band1 * band1 * 22.0);
                 float ring2 = exp(-band2 * band2 * 26.0) * 0.55;
                 float ring3 = exp(-band3 * band3 * 30.0) * 0.28;
-                float fade = max(0.0, 1.0 - age / 3.8) * r.w;
+                float fade = max(0.0, 1.0 - age / 1.9) * r.w;
                 float wave = (ring1 + ring2 + ring3) * fade;
                 vec2 dir = dist > 0.002 ? dVec / dist : vec2(0.0);
                 nx += dir.x * wave * 0.32;
@@ -729,7 +807,7 @@ export class PondScene {
   }
 
   setKoiCount(count) {
-    const target = Math.max(3, Math.min(18, Math.round(count)));
+    const target = Math.max(3, Math.min(40, Math.round(count)));
     this.options.koiCount = target;
     while (this.koiList.length < target) {
       const koi = new KoiAgent(this.koiList.length, this.bounds);
