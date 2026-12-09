@@ -1,0 +1,17 @@
+{
+  "name": "Koi Pond",
+  "short_name": "Koi Pond",
+  "description": "Interactive persistent 3D Koi Pond with Wake Lock, shared feeding, and dynamic sun lighting.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#071b22",
+  "theme_color": "#0a2930",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

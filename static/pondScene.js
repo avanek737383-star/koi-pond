@@ -1,0 +1,1079 @@
+import * as THREE from './vendor/three/three.module.min.js';
+import { OrbitControls } from './vendor/three/OrbitControls.js';
+import { KoiAgent } from './koi.js';
+
+export const POND_STYLES = {
+  zen: {
+    label: 'Zen Stone',
+    floorBase: '#495a57',
+    floorSpeck1: '#313d3b',
+    floorSpeck2: '#6b7e7a',
+    waterShallow: '#21757a',
+    waterDeep: '#0f3d47',
+    waterNightShallow: '#16465e',
+    waterNightDeep: '#0a2234',
+    fogDay: '#174d56',
+    fogNight: '#0c273b',
+    rockColor: '#697476',
+    padColor: '#41894f',
+  },
+  lush: {
+    label: 'Lush Garden',
+    floorBase: '#3c5038',
+    floorSpeck1: '#283825',
+    floorSpeck2: '#5c7852',
+    waterShallow: '#257d60',
+    waterDeep: '#0f3d2f',
+    waterNightShallow: '#134c43',
+    waterNightDeep: '#092622',
+    fogDay: '#144c3a',
+    fogNight: '#0b2b25',
+    rockColor: '#5c6b56',
+    padColor: '#489c4e',
+  },
+  crystal: {
+    label: 'Crystal Spring',
+    floorBase: '#878b7e',
+    floorSpeck1: '#686d62',
+    floorSpeck2: '#aeb2a3',
+    waterShallow: '#2998ab',
+    waterDeep: '#10536b',
+    waterNightShallow: '#185472',
+    waterNightDeep: '#0b2b40',
+    fogDay: '#1a6178',
+    fogNight: '#0c2e44',
+    rockColor: '#8d9289',
+    padColor: '#4d9857',
+  },
+  lantern: {
+    label: 'Midnight Lantern',
+    floorBase: '#38404d',
+    floorSpeck1: '#232933',
+    floorSpeck2: '#535d6e',
+    waterShallow: '#245c8d',
+    waterDeep: '#0e2c4f',
+    waterNightShallow: '#1b4772',
+    waterNightDeep: '#0c233f',
+    fogDay: '#153a60',
+    fogNight: '#0c213b',
+    rockColor: '#556072',
+    padColor: '#377c57',
+  },
+};
+
+const MAX_RIPPLES = 16;
+
+function createFloorTexture(style) {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = style.floorBase;
+  ctx.fillRect(0, 0, size, size);
+
+  let seed = 4219;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  // Smooth river gravel & pebble mosaic
+  for (let i = 0; i < 2000; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const r = 1.6 + rng() * 6.8;
+    ctx.fillStyle = rng() > 0.45 ? style.floorSpeck1 : style.floorSpeck2;
+    ctx.globalAlpha = 0.24 + rng() * 0.34;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r, r * (0.68 + rng() * 0.36), rng() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(9, 9);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createLilyPadTexture(baseHex) {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  const c = new THREE.Color(baseHex);
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+
+  const rad = ctx.createRadialGradient(cx, cy, 8, cx, cy, size * 0.5);
+  rad.addColorStop(0, c.clone().offsetHSL(0.01, 0.05, 0.08).getStyle());
+  rad.addColorStop(0.75, c.getStyle());
+  rad.addColorStop(1, c.clone().offsetHSL(-0.02, 0.06, -0.09).getStyle());
+  ctx.fillStyle = rad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle botanical veins
+  ctx.strokeStyle = 'rgba(220, 250, 200, 0.16)';
+  ctx.lineWidth = 1.5;
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * size * 0.48, cy + Math.sin(a) * size * 0.48);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createLilyPadGeometry(radius) {
+  const shape = new THREE.Shape();
+  const notchAngle = 0.28;
+  shape.moveTo(0, 0);
+  shape.absarc(0, 0, radius, notchAngle, Math.PI * 2 - notchAngle, false);
+  shape.lineTo(0, 0);
+  const geom = new THREE.ShapeGeometry(shape, 32);
+  geom.rotateX(-Math.PI / 2);
+
+  // Map planar UVs centered in [0..1]
+  const pos = geom.attributes.position;
+  const uvs = [];
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    uvs.push(x / (radius * 2) + 0.5, z / (radius * 2) + 0.5);
+  }
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  return geom;
+}
+
+function createSmoothRiverRockGeometry(seedOffset) {
+  const geom = new THREE.IcosahedronGeometry(1, 2);
+  const pos = geom.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const n =
+      1.0 +
+      0.11 * Math.sin(x * 3.1 + seedOffset) +
+      0.08 * Math.cos(z * 2.7 - seedOffset) +
+      0.06 * Math.sin(y * 4.0 + x * 2.0);
+    pos.setXYZ(i, x * n, y * n * 0.68, z * n);
+  }
+  geom.computeVertexNormals();
+  return geom;
+}
+
+export class PondScene {
+  constructor(canvas, callbacks) {
+    this.canvas = canvas;
+    this.callbacks = callbacks;
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(40, 1, 0.2, 160);
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+
+    // RenderTarget for real-time water refraction
+    this.refractionRT = new THREE.WebGLRenderTarget(512, 512, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+    });
+
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.maxPolarAngle = Math.PI * 0.475;
+    this.controls.minPolarAngle = 0.06;
+    this.controls.minDistance = 4.0;
+    this.controls.maxDistance = 36;
+    this.controls.enabled = false;
+
+    this.bounds = {
+      halfW: 8.5,
+      halfD: 5.5,
+      floorY: -2.3,
+    };
+
+    this.viewMode = 'top';
+    this.cameraLerp = {
+      active: false,
+      targetPos: new THREE.Vector3(0, 15, 0.01),
+      targetLook: new THREE.Vector3(0, 0, 0),
+    };
+
+    this.options = {
+      style: 'zen',
+      koiCount: 10,
+      leaves: true,
+      rocks: true,
+      reeds: true,
+      ripples: true,
+      ambient: true,
+    };
+
+    this.sunFactor = {
+      daylight: 0.9,
+      goldenHour: 0.0,
+    };
+
+    this.clock = new THREE.Clock();
+    this.elapsed = 0;
+    this.koiList = [];
+    this.pellets = [];
+    this.rippleSlots = Array.from({ length: MAX_RIPPLES }, () => new THREE.Vector4(0, 0, -999, 0));
+    this.rippleCursor = 0;
+    this.nextRainTime = 2.0;
+
+    this.raycaster = new THREE.Raycaster();
+    this.waterPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+    this.scene.fog = new THREE.FogExp2(0x174d56, 0.018);
+
+    this._initLights();
+    this._initEnvironment();
+    this._initDragonfly();
+    this.applyStyle(this.options.style);
+    this.setKoiCount(this.options.koiCount);
+
+    this.resize(canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight);
+    this._snapCameraToMode(this.viewMode);
+  }
+
+  _initLights() {
+    this.ambientLight = new THREE.AmbientLight(0xd9efff, 0.55);
+    this.scene.add(this.ambientLight);
+
+    this.hemiLight = new THREE.HemisphereLight(0xcbeeff, 0x2f5350, 1.05);
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(0xfff5e0, 1.85);
+    this.sunLight.position.set(7, 15, 6);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.near = 1;
+    this.sunLight.shadow.camera.far = 42;
+    const d = 16;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0005;
+    this.scene.add(this.sunLight);
+
+    // Wide warm garden-pond lantern fill lights so night mode is rich and visible
+    this.pondGlowA = new THREE.PointLight(0xffcb88, 0.0, 42, 0.9);
+    this.pondGlowA.position.set(-4, 3.2, -2);
+    this.pondGlowB = new THREE.PointLight(0x9ed4ff, 0.0, 42, 0.9);
+    this.pondGlowB.position.set(4, 3.2, 2);
+    this.scene.add(this.pondGlowA, this.pondGlowB);
+  }
+
+  _initEnvironment() {
+    // Expansive pond riverbed (never shows harsh edges)
+    const floorGeom = new THREE.PlaneGeometry(140, 140, 1, 1);
+    floorGeom.rotateX(-Math.PI / 2);
+    this.floorMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.92,
+      metalness: 0.03,
+    });
+    this.floorMesh = new THREE.Mesh(floorGeom, this.floorMat);
+    this.floorMesh.position.y = this.bounds.floorY;
+    this.floorMesh.receiveShadow = true;
+    this.scene.add(this.floorMesh);
+
+    // Bounded, zero-division, artifact-free caustic shimmer
+    this.causticUniforms = {
+      uTime: { value: 0 },
+      uIntensity: { value: 0.34 },
+      uColor: { value: new THREE.Color('#aef6f0') },
+    };
+    const causticMat = new THREE.ShaderMaterial({
+      uniforms: this.causticUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        varying vec2 vWorldXZ;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldXZ = wp.xz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uIntensity;
+        uniform vec3 uColor;
+        varying vec2 vWorldXZ;
+
+        void main() {
+          vec2 p = vWorldXZ * 0.72;
+          float t = uTime * 0.75;
+          float w1 = sin(p.x * 1.4 + t + cos(p.y * 1.2 - t * 0.7));
+          float w2 = cos(p.y * 1.6 - t * 0.8 + sin(p.x * 1.3 + t * 0.5));
+          float w3 = sin((p.x + p.y) * 1.1 - t * 0.65);
+          float combined = (w1 * w2 + w3 * 0.5) * 0.5 + 0.5;
+          float ridge = smoothstep(0.68, 0.98, combined);
+          float alpha = clamp(ridge * uIntensity, 0.0, 0.35);
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+    });
+    this.causticMesh = new THREE.Mesh(new THREE.PlaneGeometry(130, 130), causticMat);
+    this.causticMesh.rotation.x = -Math.PI / 2;
+    this.causticMesh.position.y = this.bounds.floorY + 0.02;
+    this.scene.add(this.causticMesh);
+
+    // Subtle underwater god-rays for Side View atmosphere
+    this.lightShaftsGroup = new THREE.Group();
+    const shaftMat = new THREE.MeshBasicMaterial({
+      color: 0xa6ecff,
+      transparent: true,
+      opacity: 0.06,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    for (let i = 0; i < 6; i++) {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(1.1 + (i % 3) * 0.45, 3.2, 16, 1, true), shaftMat);
+      cone.position.set(-4.5 + i * 1.8, -0.95, -1.5 + (i % 2) * 2.2);
+      cone.rotation.z = -0.14;
+      this.lightShaftsGroup.add(cone);
+    }
+    this.lightShaftsGroup.visible = false;
+    this.scene.add(this.lightShaftsGroup);
+
+    // Real-time Refractive Water Surface Shader (above-water & underwater modes)
+    this.waterUniforms = {
+      uTime: { value: 0 },
+      uShallowColor: { value: new THREE.Color('#21757a') },
+      uDeepColor: { value: new THREE.Color('#0f3d47') },
+      uSunColor: { value: new THREE.Color('#fff2d6') },
+      uSunDir: { value: new THREE.Vector3(0.35, 0.85, 0.3).normalize() },
+      uDaylight: { value: 0.9 },
+      uRipples: { value: this.rippleSlots },
+      uRipplesEnabled: { value: 1.0 },
+      uRefractionTex: { value: this.refractionRT.texture },
+      uUseRefraction: { value: 1.0 },
+    };
+
+    const waterMat = new THREE.ShaderMaterial({
+      uniforms: this.waterUniforms,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      vertexShader: `
+        varying vec3 vWorldPos;
+        varying vec4 vClipPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          vClipPos = projectionMatrix * viewMatrix * wp;
+          gl_Position = vClipPos;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uShallowColor;
+        uniform vec3 uDeepColor;
+        uniform vec3 uSunColor;
+        uniform vec3 uSunDir;
+        uniform float uDaylight;
+        uniform vec4 uRipples[${MAX_RIPPLES}];
+        uniform float uRipplesEnabled;
+        uniform sampler2D uRefractionTex;
+        uniform float uUseRefraction;
+        varying vec3 vWorldPos;
+        varying vec4 vClipPos;
+
+        void main() {
+          vec2 p = vWorldPos.xz;
+          // Gentle continuous surface breeze ripples
+          float nx = sin(p.x * 1.55 + uTime * 1.15) * 0.018 + cos(p.y * 2.1 - uTime * 0.85) * 0.014;
+          float nz = cos(p.y * 1.65 + uTime * 0.95) * 0.018 + sin(p.x * 1.85 + uTime * 0.72) * 0.014;
+
+          float rippleHighlight = 0.0;
+          if (uRipplesEnabled > 0.5) {
+            for (int i = 0; i < ${MAX_RIPPLES}; i++) {
+              vec4 r = uRipples[i];
+              float age = uTime - r.z;
+              if (age >= 0.0 && age < 3.8 && r.w > 0.001) {
+                vec2 dVec = p - r.xy;
+                float dist = length(dVec);
+                float radius = age * 2.45;
+                float band1 = abs(dist - radius);
+                float band2 = abs(dist - (radius - 0.36));
+                float band3 = abs(dist - (radius - 0.72));
+                float ring1 = exp(-band1 * band1 * 22.0);
+                float ring2 = exp(-band2 * band2 * 26.0) * 0.55;
+                float ring3 = exp(-band3 * band3 * 30.0) * 0.28;
+                float fade = max(0.0, 1.0 - age / 3.8) * r.w;
+                float wave = (ring1 + ring2 + ring3) * fade;
+                vec2 dir = dist > 0.002 ? dVec / dist : vec2(0.0);
+                nx += dir.x * wave * 0.32;
+                nz += dir.y * wave * 0.32;
+                rippleHighlight += wave;
+              }
+            }
+          }
+
+          vec3 N = normalize(vec3(-nx, 1.0, -nz));
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          float ndotv = clamp(abs(dot(N, V)), 0.001, 1.0);
+          float fresnel = pow(clamp(1.0 - ndotv, 0.0, 1.0), 3.0);
+
+          vec3 H = normalize(uSunDir + V);
+          float ndoth = clamp(dot(N, H), 0.0, 1.0);
+          float spec = pow(ndoth, 64.0) * (0.28 + 0.45 * uDaylight);
+
+          float distCenter = clamp(length(p) / 18.0, 0.0, 1.0);
+          vec3 waterTint = mix(uShallowColor, uDeepColor, distCenter * 0.65);
+
+          if (uUseRefraction > 0.5) {
+            vec2 ndc = vClipPos.xy / max(vClipPos.w, 0.0001);
+            vec2 screenUV = ndc * 0.5 + 0.5;
+            vec2 refractedUV = clamp(screenUV + vec2(nx, nz) * 0.22, vec2(0.002), vec2(0.998));
+            vec3 underCol = texture2D(uRefractionTex, refractedUV).rgb;
+
+            // Blend refracted underwater scene with subtle water surface sheen & ripple glints
+            vec3 finalCol = mix(underCol, waterTint, 0.14 + fresnel * 0.36);
+            finalCol += uSunColor * spec;
+            finalCol += mix(vec3(0.55, 0.82, 0.98), uSunColor, 0.35) * rippleHighlight * 0.24;
+            gl_FragColor = vec4(finalCol, 1.0);
+          } else {
+            // Underwater ceiling look when viewed from Side View
+            vec3 finalCol = waterTint + uSunColor * (spec * 0.8 + rippleHighlight * 0.22);
+            float alpha = clamp(0.22 + fresnel * 0.4 + rippleHighlight * 0.18, 0.18, 0.68);
+            gl_FragColor = vec4(finalCol, alpha);
+          }
+        }
+      `,
+    });
+
+    this.waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), waterMat);
+    this.waterMesh.rotation.x = -Math.PI / 2;
+    this.waterMesh.position.y = 0;
+    this.waterMesh.renderOrder = 1;
+    this.scene.add(this.waterMesh);
+
+    this.rocksGroup = new THREE.Group();
+    this.leavesGroup = new THREE.Group();
+    this.reedsGroup = new THREE.Group();
+    this.pelletsGroup = new THREE.Group();
+    this.koiGroup = new THREE.Group();
+    this.ambientGroup = new THREE.Group();
+
+    // Lily pads & reeds above water render cleanly after waterMesh
+    this.leavesGroup.renderOrder = 2;
+    this.reedsGroup.renderOrder = 2;
+
+    this.scene.add(
+      this.rocksGroup,
+      this.koiGroup,
+      this.pelletsGroup,
+      this.leavesGroup,
+      this.reedsGroup,
+      this.ambientGroup
+    );
+
+    this._buildScenery();
+  }
+
+  _buildScenery() {
+    this.rocksGroup.clear();
+    this.leavesGroup.clear();
+    this.reedsGroup.clear();
+    this.lilyPads = [];
+    this.reeds = [];
+
+    // 1. Smooth Sculpted River Stones across the pond bed
+    this.rockMat = new THREE.MeshStandardMaterial({
+      color: 0x697476,
+      roughness: 0.78,
+      metalness: 0.05,
+    });
+
+    let seed = 1091;
+    const rng = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+
+    for (let i = 0; i < 28; i++) {
+      const rockGeom = createSmoothRiverRockGeometry(i * 1.7);
+      const m = new THREE.Mesh(rockGeom, this.rockMat);
+      const scaleXZ = 0.24 + rng() * 0.68;
+      const scaleY = scaleXZ * (0.45 + rng() * 0.35);
+      const angle = rng() * Math.PI * 2;
+      const dist = i < 16 ? 3.2 + rng() * 9.5 : 0.8 + rng() * 4.8;
+      m.position.set(
+        Math.cos(angle) * dist * 1.25,
+        this.bounds.floorY + scaleY * 0.38,
+        Math.sin(angle) * dist * 0.9
+      );
+      m.scale.set(scaleXZ * (0.9 + rng() * 0.35), scaleY, scaleXZ * (0.9 + rng() * 0.35));
+      m.rotation.set(rng() * 0.2, rng() * Math.PI * 2, rng() * 0.2);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      this.rocksGroup.add(m);
+    }
+
+    // 2. Veined Floating Lily Pads + Stems + Lotus Flowers
+    const style = POND_STYLES[this.options.style] || POND_STYLES.zen;
+    this.padTex = createLilyPadTexture(style.padColor);
+    this.padMat = new THREE.MeshStandardMaterial({
+      map: this.padTex,
+      roughness: 0.52,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    });
+    const stemMat = new THREE.MeshStandardMaterial({
+      color: 0x356940,
+      roughness: 0.72,
+    });
+    const petalMat = new THREE.MeshStandardMaterial({
+      color: 0xfac2d2,
+      roughness: 0.38,
+      side: THREE.DoubleSide,
+    });
+    const stamenMat = new THREE.MeshStandardMaterial({
+      color: 0xf7cf52,
+      roughness: 0.42,
+    });
+
+    const padSpots = [
+      [-4.6, -2.6, 0.74, true],
+      [-3.5, -3.4, 0.52, false],
+      [-5.5, -1.8, 0.46, false],
+      [4.5, 2.4, 0.78, true],
+      [5.4, 1.6, 0.54, false],
+      [3.7, 3.2, 0.44, false],
+      [-4.1, 2.8, 0.64, false],
+      [4.8, -2.8, 0.7, true],
+      [5.8, -2.1, 0.46, false],
+      [0.6, -3.9, 0.58, false],
+      [-1.4, 3.7, 0.5, false],
+    ];
+
+    for (let i = 0; i < padSpots.length; i++) {
+      const [px, pz, rad, hasFlower] = padSpots[i];
+      const padGroup = new THREE.Group();
+      padGroup.position.set(px, 0.028, pz);
+
+      const padMesh = new THREE.Mesh(createLilyPadGeometry(rad), this.padMat);
+      padMesh.rotation.y = rng() * Math.PI * 2;
+      padMesh.castShadow = true;
+      padMesh.receiveShadow = true;
+      padGroup.add(padMesh);
+
+      const stemH = Math.abs(this.bounds.floorY);
+      const stem = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.022, 0.036, stemH, 8),
+        stemMat
+      );
+      stem.position.y = -stemH * 0.5;
+      padGroup.add(stem);
+
+      if (hasFlower) {
+        const flower = new THREE.Group();
+        flower.position.y = 0.04;
+        for (let p = 0; p < 10; p++) {
+          const petal = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.24, 6), petalMat);
+          const a = (p / 10) * Math.PI * 2;
+          petal.position.set(Math.cos(a) * 0.1, 0.08, Math.sin(a) * 0.1);
+          petal.rotation.z = -Math.cos(a) * 0.68;
+          petal.rotation.x = Math.sin(a) * 0.68;
+          flower.add(petal);
+        }
+        const center = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 10), stamenMat);
+        center.position.y = 0.08;
+        flower.add(center);
+        padGroup.add(flower);
+      }
+
+      padGroup.userData.baseX = px;
+      padGroup.userData.baseZ = pz;
+      padGroup.userData.phase = rng() * Math.PI * 2;
+      this.leavesGroup.add(padGroup);
+      this.lilyPads.push(padGroup);
+    }
+
+    // 3. Bamboo & Cattail Reeds
+    const reedMat = new THREE.MeshStandardMaterial({ color: 0x558c4d, roughness: 0.6 });
+    const bambooMat = new THREE.MeshStandardMaterial({ color: 0x679c4d, roughness: 0.5 });
+    const reedHeadMat = new THREE.MeshStandardMaterial({ color: 0x66442d, roughness: 0.88 });
+
+    const reedClusters = [
+      [-6.5, -3.7, 5],
+      [6.7, -3.6, 4],
+      [-6.3, 3.8, 4],
+      [6.5, 3.7, 5],
+    ];
+
+    for (const [cx, cz, count] of reedClusters) {
+      for (let i = 0; i < count; i++) {
+        const isBamboo = i % 2 === 0;
+        const height = isBamboo ? 3.2 + rng() * 1.4 : 2.4 + rng() * 0.9;
+        const stalk = new THREE.Group();
+        stalk.position.set(
+          cx + (rng() - 0.5) * 1.1,
+          this.bounds.floorY,
+          cz + (rng() - 0.5) * 1.1
+        );
+
+        const shaft = new THREE.Mesh(
+          new THREE.CylinderGeometry(isBamboo ? 0.045 : 0.024, isBamboo ? 0.06 : 0.034, height, 8),
+          isBamboo ? bambooMat : reedMat
+        );
+        shaft.position.y = height * 0.5;
+        shaft.castShadow = true;
+        stalk.add(shaft);
+
+        if (!isBamboo) {
+          const head = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.052, 0.052, 0.28, 8),
+            reedHeadMat
+          );
+          head.position.y = height - 0.2;
+          stalk.add(head);
+        }
+
+        stalk.userData.phase = rng() * Math.PI * 2;
+        stalk.userData.baseRotX = (rng() - 0.5) * 0.14;
+        stalk.userData.baseRotZ = (rng() - 0.5) * 0.14;
+        this.reedsGroup.add(stalk);
+        this.reeds.push(stalk);
+      }
+    }
+  }
+
+  _initDragonfly() {
+    this.dragonfly = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.022, 0.012, 0.36, 8),
+      new THREE.MeshStandardMaterial({ color: 0x4ad7e8, metalness: 0.4, roughness: 0.22 })
+    );
+    body.rotation.x = Math.PI / 2;
+    this.dragonfly.add(body);
+
+    const wingMat = new THREE.MeshStandardMaterial({
+      color: 0xeef9ff,
+      transparent: true,
+      opacity: 0.52,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const wingGeom = new THREE.PlaneGeometry(0.32, 0.07);
+    this.dfWingL = new THREE.Mesh(wingGeom, wingMat);
+    this.dfWingL.rotation.x = -Math.PI / 2;
+    this.dfWingL.position.set(0.16, 0.02, 0.04);
+    this.dfWingR = new THREE.Mesh(wingGeom, wingMat);
+    this.dfWingR.rotation.x = -Math.PI / 2;
+    this.dfWingR.position.set(-0.16, 0.02, 0.04);
+    this.dragonfly.add(this.dfWingL, this.dfWingR);
+
+    this.dragonfly.position.set(0, 0.65, 0);
+    this.ambientGroup.add(this.dragonfly);
+  }
+
+  applyStyle(styleKey) {
+    const style = POND_STYLES[styleKey] || POND_STYLES.zen;
+    this.options.style = POND_STYLES[styleKey] ? styleKey : 'zen';
+
+    if (this.floorMat.map) this.floorMat.map.dispose();
+    this.floorMat.map = createFloorTexture(style);
+    this.floorMat.needsUpdate = true;
+
+    this.rockMat.color.set(style.rockColor);
+    if (this.padTex) this.padTex.dispose();
+    this.padTex = createLilyPadTexture(style.padColor);
+    this.padMat.map = this.padTex;
+    this.padMat.needsUpdate = true;
+
+    this._updateLightingFromSun();
+  }
+
+  setOptions(partial) {
+    Object.assign(this.options, partial);
+    if (partial.style) {
+      this.applyStyle(partial.style);
+    }
+    if (typeof partial.koiCount === 'number') {
+      this.setKoiCount(partial.koiCount);
+    }
+    this.leavesGroup.visible = Boolean(this.options.leaves);
+    this.rocksGroup.visible = Boolean(this.options.rocks);
+    this.reedsGroup.visible = Boolean(this.options.reeds);
+    this.ambientGroup.visible = Boolean(this.options.ambient);
+    this.waterUniforms.uRipplesEnabled.value = this.options.ripples ? 1.0 : 0.0;
+  }
+
+  setKoiCount(count) {
+    const target = Math.max(3, Math.min(18, Math.round(count)));
+    this.options.koiCount = target;
+    while (this.koiList.length < target) {
+      const koi = new KoiAgent(this.koiList.length, this.bounds);
+      this.koiList.push(koi);
+      this.koiGroup.add(koi.group);
+    }
+    while (this.koiList.length > target) {
+      const removed = this.koiList.pop();
+      this.koiGroup.remove(removed.group);
+      removed.dispose();
+    }
+  }
+
+  setSunFactor(daylight, goldenHour) {
+    this.sunFactor.daylight = daylight;
+    this.sunFactor.goldenHour = goldenHour;
+    this._updateLightingFromSun();
+  }
+
+  _updateLightingFromSun() {
+    const style = POND_STYLES[this.options.style] || POND_STYLES.zen;
+    const d = this.sunFactor.daylight;
+    const g = this.sunFactor.goldenHour;
+
+    const dayShallow = new THREE.Color(style.waterShallow);
+    const dayDeep = new THREE.Color(style.waterDeep);
+    const nightShallow = new THREE.Color(style.waterNightShallow);
+    const nightDeep = new THREE.Color(style.waterNightDeep);
+    const fogDay = new THREE.Color(style.fogDay);
+    const fogNight = new THREE.Color(style.fogNight);
+
+    const finalShallow = nightShallow.clone().lerp(dayShallow, d);
+    const finalDeep = nightDeep.clone().lerp(dayDeep, d);
+    const bgCol = fogNight.clone().lerp(fogDay, d);
+
+    this.scene.background = bgCol;
+    if (this.scene.fog) {
+      this.scene.fog.color.copy(bgCol);
+    }
+    this.waterUniforms.uShallowColor.value.copy(finalShallow);
+    this.waterUniforms.uDeepColor.value.copy(finalDeep);
+    this.waterUniforms.uDaylight.value = 0.35 + d * 0.65;
+
+    const sunDayCol = new THREE.Color('#fff5e0');
+    const sunGoldenCol = new THREE.Color('#ffa258');
+    const moonCol = new THREE.Color('#bcd7ff');
+    const activeLightCol = moonCol
+      .clone()
+      .lerp(sunDayCol, d)
+      .lerp(sunGoldenCol, g * 0.72);
+
+    this.sunLight.color.copy(activeLightCol);
+    this.waterUniforms.uSunColor.value.copy(activeLightCol);
+
+    // Keep night well-illuminated and legible, never pitch black!
+    this.sunLight.intensity = 1.05 + d * 1.1;
+    this.hemiLight.intensity = 0.92 + d * 0.38;
+    this.hemiLight.color.copy(new THREE.Color('#7ca8de').lerp(new THREE.Color('#d2f0ff'), d));
+    this.ambientLight.intensity = 0.52 + (1.0 - d) * 0.22;
+
+    const lanternBoost = this.options.style === 'lantern' ? 1.5 : 1.0;
+    this.pondGlowA.intensity = (1.0 - d) * 1.8 * lanternBoost;
+    this.pondGlowB.intensity = (1.0 - d) * 1.4 * lanternBoost;
+
+    this.causticUniforms.uIntensity.value = 0.16 + d * 0.26;
+    this.causticUniforms.uColor.value.copy(
+      new THREE.Color('#8bb8f2').lerp(new THREE.Color('#a6f4ef'), d)
+    );
+  }
+
+  resize(width, height) {
+    const w = Math.max(1, width);
+    const h = Math.max(1, height);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(w, h, false);
+    this.refractionRT.setSize(Math.max(256, Math.round(w * dpr * 0.65)), Math.max(256, Math.round(h * dpr * 0.65)));
+
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+
+    // Scale pond size dynamically from screen resolution and aspect ratio (never a rigid fixed box)
+    const aspect = w / h;
+    const areaScale = Math.max(0.78, Math.min(1.38, Math.sqrt((w * h) / (1280 * 760))));
+    const baseHalfD = (5.4 * areaScale) / Math.pow(Math.min(aspect, 1.0), 0.36);
+    this.bounds.halfD = Math.max(4.4, Math.min(10.5, baseHalfD));
+    this.bounds.halfW = Math.max(3.1, Math.min(17.0, this.bounds.halfD * aspect));
+
+    if (!this.cameraLerp.active && this.viewMode !== '3d') {
+      this._snapCameraToMode(this.viewMode);
+    }
+  }
+
+  _computeModeCamera(mode) {
+    const fovRad = THREE.MathUtils.degToRad(this.camera.fov);
+    const topCamH = this.bounds.halfD / Math.tan(fovRad * 0.5);
+
+    if (mode === 'top') {
+      return {
+        pos: new THREE.Vector3(0, topCamH, 0.001),
+        look: new THREE.Vector3(0, 0, 0),
+      };
+    }
+    if (mode === 'side') {
+      // Intimate underwater nature-cam framing a scenic portion of the pond
+      return {
+        pos: new THREE.Vector3(0, -0.82, 6.2),
+        look: new THREE.Vector3(0, -0.95, -2.5),
+      };
+    }
+    const d = Math.max(9.0, this.bounds.halfD * 1.42);
+    return {
+      pos: new THREE.Vector3(d * 0.4, d * 0.66, d * 0.92),
+      look: new THREE.Vector3(0, -0.55, 0),
+    };
+  }
+
+  _snapCameraToMode(mode) {
+    const target = this._computeModeCamera(mode);
+    this.camera.position.copy(target.pos);
+    this.controls.target.copy(target.look);
+    this.camera.lookAt(target.look);
+    this.controls.update();
+    this._applyViewAtmosphere(mode);
+  }
+
+  _applyViewAtmosphere(mode) {
+    this.lightShaftsGroup.visible = mode === 'side';
+    if (this.scene.fog) {
+      this.scene.fog.density = mode === 'side' ? 0.055 : 0.012;
+    }
+  }
+
+  setViewMode(mode) {
+    if (!['top', 'side', '3d'].includes(mode)) return;
+    this.viewMode = mode;
+    const target = this._computeModeCamera(mode);
+    this.cameraLerp.targetPos.copy(target.pos);
+    this.cameraLerp.targetLook.copy(target.look);
+    this.cameraLerp.active = true;
+    this.controls.enabled = mode === '3d';
+    this._applyViewAtmosphere(mode);
+  }
+
+  spawnRipple(x, z, strength = 0.85) {
+    if (!this.options.ripples) return;
+    this.rippleSlots[this.rippleCursor].set(x, z, this.elapsed, strength);
+    this.rippleCursor = (this.rippleCursor + 1) % MAX_RIPPLES;
+  }
+
+  spawnFeedPellets(normX, normY, count = 6, feedEventId = null) {
+    const wx = (normX * 2 - 1) * this.bounds.halfW;
+    const wz = (normY * 2 - 1) * this.bounds.halfD;
+    this.spawnRipple(wx, wz, 1.05);
+
+    const pelletGeom = new THREE.SphereGeometry(0.068, 10, 10);
+    const pelletMat = new THREE.MeshStandardMaterial({
+      color: 0xd99248,
+      roughness: 0.72,
+    });
+
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const rad = Math.random() * 0.65;
+      const px = Math.max(-this.bounds.halfW * 0.94, Math.min(this.bounds.halfW * 0.94, wx + Math.cos(ang) * rad));
+      const pz = Math.max(-this.bounds.halfD * 0.94, Math.min(this.bounds.halfD * 0.94, wz + Math.sin(ang) * rad));
+      const mesh = new THREE.Mesh(pelletGeom, pelletMat);
+      mesh.position.set(px, -0.03, pz);
+      mesh.castShadow = true;
+      this.pelletsGroup.add(mesh);
+
+      this.pellets.push({
+        mesh,
+        pos: mesh.position,
+        age: 0,
+        eaten: false,
+        feedEventId,
+        sinkSpeed: 0.055 + Math.random() * 0.03,
+        driftX: (Math.random() - 0.5) * 0.12,
+        driftZ: (Math.random() - 0.5) * 0.12,
+      });
+    }
+  }
+
+  worldToNormalized(x, z) {
+    const nx = (x / this.bounds.halfW + 1) * 0.5;
+    const ny = (z / this.bounds.halfD + 1) * 0.5;
+    return {
+      normX: Math.max(0.04, Math.min(0.96, nx)),
+      normY: Math.max(0.04, Math.min(0.96, ny)),
+    };
+  }
+
+  pickWaterPoint(ndcX, ndcY) {
+    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    const hit = new THREE.Vector3();
+    const ok = this.raycaster.ray.intersectPlane(this.waterPlane, hit);
+    if (!ok) {
+      return { x: 0, z: 0, normX: 0.5, normY: 0.5 };
+    }
+    const cx = Math.max(-this.bounds.halfW * 0.94, Math.min(this.bounds.halfW * 0.94, hit.x));
+    const cz = Math.max(-this.bounds.halfD * 0.94, Math.min(this.bounds.halfD * 0.94, hit.z));
+    const norm = this.worldToNormalized(cx, cz);
+    return { x: cx, z: cz, ...norm };
+  }
+
+  handleSingleTap(ndcX, ndcY) {
+    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    const hits = this.raycaster.intersectObjects(this.koiGroup.children, true);
+    if (hits.length > 0) {
+      let obj = hits[0].object;
+      while (obj && obj.userData.koiIndex === undefined) {
+        obj = obj.parent;
+      }
+      if (obj && obj.userData.koiIndex !== undefined) {
+        const koi = this.koiList[obj.userData.koiIndex];
+        if (koi) {
+          koi.startle(hits[0].point, this.bounds);
+          this.spawnRipple(hits[0].point.x, hits[0].point.z, 1.35);
+          this.callbacks.onStartle(koi);
+          return { hitKoi: true };
+        }
+      }
+    }
+
+    const pt = this.pickWaterPoint(ndcX, ndcY);
+    this.spawnRipple(pt.x, pt.z, 0.95);
+    return { hitKoi: false, point: pt };
+  }
+
+  handleDoubleTap(ndcX, ndcY) {
+    return this.pickWaterPoint(ndcX, ndcY);
+  }
+
+  updateAndRender() {
+    const dt = Math.min(this.clock.getDelta(), 0.05);
+    this.elapsed += dt;
+
+    this.waterUniforms.uTime.value = this.elapsed;
+    this.causticUniforms.uTime.value = this.elapsed;
+
+    if (this.cameraLerp.active) {
+      const k = Math.min(1, dt * 4.8);
+      this.camera.position.lerp(this.cameraLerp.targetPos, k);
+      this.controls.target.lerp(this.cameraLerp.targetLook, k);
+      if (this.viewMode !== '3d') {
+        this.camera.lookAt(this.controls.target);
+      }
+      if (this.camera.position.distanceTo(this.cameraLerp.targetPos) < 0.03) {
+        this.camera.position.copy(this.cameraLerp.targetPos);
+        this.controls.target.copy(this.cameraLerp.targetLook);
+        this.cameraLerp.active = false;
+      }
+    }
+    if (this.controls.enabled) {
+      this.controls.update();
+    }
+
+    for (let i = this.pellets.length - 1; i >= 0; i--) {
+      const p = this.pellets[i];
+      p.age += dt;
+      if (p.age > 0.7) {
+        p.pos.y -= p.sinkSpeed * dt;
+      } else {
+        p.pos.y = -0.03 + Math.sin(this.elapsed * 4.5 + i) * 0.012;
+      }
+      p.pos.x += p.driftX * dt;
+      p.pos.z += p.driftZ * dt;
+
+      if (p.eaten || p.pos.y <= this.bounds.floorY + 0.08 || p.age > 35) {
+        this.pelletsGroup.remove(p.mesh);
+        this.pellets.splice(i, 1);
+      }
+    }
+
+    const koiCallbacks = {
+      onEatPellet: (pellet, koi) => {
+        if (pellet.eaten) return;
+        pellet.eaten = true;
+        this.spawnRipple(pellet.pos.x, pellet.pos.z, 0.75);
+        this.callbacks.onPelletEaten(pellet, koi);
+      },
+      onSwimRipple: (x, z, strength) => {
+        this.spawnRipple(x, z, strength);
+      },
+    };
+    for (let i = 0; i < this.koiList.length; i++) {
+      this.koiList[i].update(dt, this.elapsed, this.bounds, this.koiList, this.pellets, koiCallbacks);
+    }
+
+    if (this.options.leaves) {
+      for (let i = 0; i < this.lilyPads.length; i++) {
+        const pad = this.lilyPads[i];
+        const ph = pad.userData.phase;
+        pad.position.y = 0.028 + Math.sin(this.elapsed * 1.4 + ph) * 0.008;
+        pad.rotation.z = Math.sin(this.elapsed * 1.1 + ph) * 0.025;
+      }
+    }
+
+    if (this.options.reeds) {
+      for (let i = 0; i < this.reeds.length; i++) {
+        const r = this.reeds[i];
+        const ph = r.userData.phase;
+        r.rotation.x = r.userData.baseRotX + Math.sin(this.elapsed * 1.15 + ph) * 0.035;
+        r.rotation.z = r.userData.baseRotZ + Math.cos(this.elapsed * 0.95 + ph) * 0.035;
+      }
+    }
+
+    if (this.options.ambient) {
+      const dfT = this.elapsed * 0.42;
+      const x = Math.sin(dfT) * this.bounds.halfW * 0.55;
+      const z = Math.sin(dfT * 1.7 + 1.2) * this.bounds.halfD * 0.52;
+      const dx = Math.cos(dfT) * this.bounds.halfW * 0.55 * 0.42;
+      const dz = Math.cos(dfT * 1.7 + 1.2) * this.bounds.halfD * 0.52 * 0.42 * 1.7;
+      this.dragonfly.position.set(x, 0.52 + Math.sin(this.elapsed * 3.1) * 0.14, z);
+      this.dragonfly.rotation.y = Math.atan2(dx, dz);
+      const wingBuzz = Math.sin(this.elapsed * 48) * 0.32;
+      this.dfWingL.rotation.z = wingBuzz;
+      this.dfWingR.rotation.z = -wingBuzz;
+
+      if (this.elapsed > this.nextRainTime) {
+        this.nextRainTime = this.elapsed + 1.4 + Math.random() * 2.2;
+        if (this.options.ripples) {
+          this.spawnRipple(
+            (Math.random() * 2 - 1) * this.bounds.halfW * 0.85,
+            (Math.random() * 2 - 1) * this.bounds.halfD * 0.85,
+            0.48
+          );
+        }
+      }
+    }
+
+    // Real water refraction pass when camera is above water surface
+    const aboveWater = this.camera.position.y > 0.08;
+    this.waterUniforms.uUseRefraction.value = aboveWater ? 1.0 : 0.0;
+    if (aboveWater) {
+      this.waterMesh.visible = false;
+      this.renderer.setRenderTarget(this.refractionRT);
+      this.renderer.render(this.scene, this.camera);
+      this.renderer.setRenderTarget(null);
+      this.waterMesh.visible = true;
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  }
+}
