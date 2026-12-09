@@ -124,17 +124,21 @@ function createKoiTexture(variety, seed) {
   }
 
   // Subtle dorsal sheen & delicate scale pattern
+  // Round 5: the sheen band was tight enough to read as a painted white
+  // stripe down the back in the Dec 9 recording - softer and wider now.
   const sheen = ctx.createLinearGradient(0, 0, w, 0);
   sheen.addColorStop(0.0, 'rgba(0,0,0,0.08)');
-  sheen.addColorStop(0.5, 'rgba(255,255,255,0.12)');
+  sheen.addColorStop(0.32, 'rgba(255,255,255,0.03)');
+  sheen.addColorStop(0.5, 'rgba(255,255,255,0.07)');
+  sheen.addColorStop(0.68, 'rgba(255,255,255,0.03)');
   sheen.addColorStop(1.0, 'rgba(0,0,0,0.08)');
   ctx.fillStyle = sheen;
   ctx.fillRect(0, 0, w, h);
 
   ctx.strokeStyle =
     variety === 'showa' || variety === 'ki_utsuri'
-      ? 'rgba(255,255,255,0.07)'
-      : 'rgba(25,35,45,0.07)';
+      ? 'rgba(255,255,255,0.055)'
+      : 'rgba(25,35,45,0.055)';
   ctx.lineWidth = 1.2;
   const stepX = 18;
   const stepY = 14;
@@ -170,9 +174,12 @@ function createFinTexture(tintHex) {
   const r = Math.round(c.r * 255);
   const g = Math.round(c.g * 255);
   const b = Math.round(c.b * 255);
-  grad.addColorStop(0.0, `rgba(${r},${g},${b},0.88)`);
-  grad.addColorStop(0.55, `rgba(${r},${g},${b},0.65)`);
-  grad.addColorStop(0.88, `rgba(${r},${g},${b},0.28)`);
+  // Round 5 (Andrew, Dec 9 2026): fins were nearly opaque at the base and
+  // blew out to pale blobs under the sun from the top view. More
+  // translucent overall so they read as membrane, not attachments.
+  grad.addColorStop(0.0, `rgba(${r},${g},${b},0.62)`);
+  grad.addColorStop(0.55, `rgba(${r},${g},${b},0.44)`);
+  grad.addColorStop(0.88, `rgba(${r},${g},${b},0.16)`);
   grad.addColorStop(1.0, `rgba(${r},${g},${b},0.0)`);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
@@ -410,17 +417,22 @@ export class KoiAgent {
     const tex = createKoiTexture(this.variety, 9137 + index * 7919);
     const bodyMat = new THREE.MeshStandardMaterial({
       map: tex,
-      roughness: 0.24,
+      roughness: 0.34,
       metalness: this.variety === 'yamabuki' || this.variety === 'platinum' ? 0.18 : 0.05,
     });
 
     const finTex = createFinTexture(getFinTint(this.variety));
+    // Round 5 (Andrew, Dec 9 2026): from the top view the fins read as
+    // fake - pale shapes showing through/over the body. depthWrite back
+    // ON so fins occlude and are occluded like real anatomy instead of
+    // ghosting, and a rougher finish so they stop blowing out to white
+    // discs under the sun.
     const finMat = new THREE.MeshStandardMaterial({
       map: finTex,
       transparent: true,
-      roughness: 0.35,
+      roughness: 0.62,
       side: THREE.DoubleSide,
-      depthWrite: false,
+      depthWrite: true,
     });
 
     this.bodyGeom = buildBodyGeometry(this.length);
@@ -440,25 +452,30 @@ export class KoiAgent {
     this.dorsalMesh.userData.koiIndex = index;
     this.group.add(this.dorsalMesh);
 
+    // Round 5: stronger downward dihedral on the paired fins. Lying near
+    // flat, they caught the sun full-face from above and read as white
+    // discs glued to the shoulders; angled down they foreshorten from
+    // the top view and sit like fins again. (update() animates rotation
+    // x/y only, so these z tilts persist.)
     this.leftFin = new THREE.Mesh(buildPectoralFinGeometry(this.length, 1, 1.0), finMat);
     this.leftFin.position.set(0.11 * this.length, -0.05 * this.length, 0.22 * this.length);
-    this.leftFin.rotation.z = -0.18;
+    this.leftFin.rotation.z = -0.52;
     this.group.add(this.leftFin);
 
     this.rightFin = new THREE.Mesh(buildPectoralFinGeometry(this.length, -1, 1.0), finMat);
     this.rightFin.position.set(-0.11 * this.length, -0.05 * this.length, 0.22 * this.length);
-    this.rightFin.rotation.z = 0.18;
+    this.rightFin.rotation.z = 0.52;
     this.group.add(this.rightFin);
 
     // Smaller pelvic fins
     this.pelvicL = new THREE.Mesh(buildPectoralFinGeometry(this.length, 1, 0.52), finMat);
     this.pelvicL.position.set(0.06 * this.length, -0.095 * this.length, -0.02 * this.length);
-    this.pelvicL.rotation.z = -0.35;
+    this.pelvicL.rotation.z = -0.58;
     this.group.add(this.pelvicL);
 
     this.pelvicR = new THREE.Mesh(buildPectoralFinGeometry(this.length, -1, 0.52), finMat);
     this.pelvicR.position.set(-0.06 * this.length, -0.095 * this.length, -0.02 * this.length);
-    this.pelvicR.rotation.z = 0.35;
+    this.pelvicR.rotation.z = 0.58;
     this.group.add(this.pelvicR);
 
     // Subtle integrated eyes
@@ -485,6 +502,16 @@ export class KoiAgent {
     this.wanderTimer = 1.5 + Math.random() * 2.5;
     this.turnRate = 0;
     this.smoothedTurn = 0;
+    // Round 5 natural-motion state (Andrew, Dec 9 2026): yaw velocity so
+    // turns ease in and out instead of snapping to a constant rate, a
+    // low-passed steering vector so target/wander changes never demand
+    // an instant heading change, and a drift cycle so a cruising fish
+    // sometimes just coasts nearly still.
+    this.yawVel = 0;
+    this.steerX = Math.sin(this.heading);
+    this.steerZ = Math.cos(this.heading);
+    this.driftTimer = 4 + Math.random() * 9;
+    this.driftTime = 0;
 
     this.state = 'cruise'; // 'cruise' | 'feed' | 'startle'
     this.startleVec = new THREE.Vector2(0, 1);
@@ -499,11 +526,39 @@ export class KoiAgent {
   pickCruiseTarget(bounds) {
     const padX = Math.max(1.0, bounds.halfW * 0.88);
     const padZ = Math.max(1.0, bounds.halfD * 0.88);
-    this.target.set(
-      (Math.random() * 2 - 1) * padX,
-      bounds.floorY + 0.42 + Math.random() * (Math.abs(bounds.floorY) - 0.68),
-      (Math.random() * 2 - 1) * padZ
-    );
+    const targetY =
+      bounds.floorY + 0.42 + Math.random() * (Math.abs(bounds.floorY) - 0.68);
+    // Round 5: sample a few candidate points and keep the one that asks
+    // for the least turning - mostly ahead of the fish, a little farther
+    // away. A target picked blind could sit directly behind the fish and
+    // demand a U-turn; real koi wander forward.
+    let best = null;
+    let bestScore = -Infinity;
+    for (let i = 0; i < 6; i++) {
+      const cx = (Math.random() * 2 - 1) * padX;
+      const cz = (Math.random() * 2 - 1) * padZ;
+      const dx = cx - this.pos.x;
+      const dz = cz - this.pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 1.4) continue;
+      let dd = Math.atan2(dx, dz) - this.heading;
+      while (dd > Math.PI) dd -= Math.PI * 2;
+      while (dd < -Math.PI) dd += Math.PI * 2;
+      const score = Math.cos(dd) * 1.25 + dist * 0.06 + Math.random() * 0.35;
+      if (score > bestScore) {
+        bestScore = score;
+        best = { x: cx, z: cz };
+      }
+    }
+    if (best) {
+      this.target.set(best.x, targetY, best.z);
+    } else {
+      this.target.set(
+        (Math.random() * 2 - 1) * padX,
+        targetY,
+        (Math.random() * 2 - 1) * padZ
+      );
+    }
   }
 
   startle(tapPoint, bounds) {
@@ -569,9 +624,20 @@ export class KoiAgent {
           this.wanderTimer = 1.6 + Math.random() * 2.4;
           this.wanderAngle = (Math.random() - 0.5) * 0.85;
         }
+        // Round 5 drift cycle (cruise only): count down to the next
+        // coast, or count down the coast itself.
+        if (this.driftTime > 0) {
+          this.driftTime -= safeDt;
+        } else {
+          this.driftTimer -= safeDt;
+          if (this.driftTimer <= 0) {
+            this.driftTime = 1.4 + Math.random() * 2.4;
+            this.driftTimer = 7 + Math.random() * 10;
+          }
+        }
         const distToTargetSq =
           (this.pos.x - this.target.x) ** 2 + (this.pos.z - this.target.z) ** 2;
-        if (distToTargetSq < 1.6) {
+        if (distToTargetSq < 2.8) {
           this.pickCruiseTarget(bounds);
         }
       }
@@ -626,7 +692,30 @@ export class KoiAgent {
       }
     }
 
-    const desiredHeading = Math.atan2(desiredX, desiredZ);
+    // Round 5 natural turning (Andrew, Dec 9 2026): two layers of
+    // smoothing between "where the fish wants to go" and its heading.
+    // (1) The desired direction itself is low-passed, so a new target, a
+    // wander change or a neighbour's push bends the demand gradually
+    // instead of stepping it. (2) The heading chases the demand through
+    // a yaw velocity with limited angular acceleration, so turns ease
+    // in, arc, and ease out - no constant-rate robotic pivots. Startle
+    // bypasses both layers: a C-start is supposed to snap.
+    let desiredHeading;
+    if (this.state === 'startle') {
+      desiredHeading = Math.atan2(desiredX, desiredZ);
+      this.steerX = Math.sin(this.heading);
+      this.steerZ = Math.cos(this.heading);
+    } else {
+      const steerTau = this.state === 'feed' ? 0.28 : 0.7;
+      const blend = 1 - Math.exp(-safeDt / steerTau);
+      this.steerX += (desiredX - this.steerX) * blend;
+      this.steerZ += (desiredZ - this.steerZ) * blend;
+      const sLen = Math.hypot(this.steerX, this.steerZ);
+      desiredHeading =
+        sLen > 0.001
+          ? Math.atan2(this.steerX / sLen, this.steerZ / sLen)
+          : this.heading;
+    }
     let angleDiff = desiredHeading - this.heading;
     while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
     while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
@@ -641,12 +730,27 @@ export class KoiAgent {
       ? 1
       : Math.min(1, Math.max(0.18, this.speed / Math.max(this.baseCruiseSpeed, 0.001)));
     const maxTurnRate = baseTurnRate * speedAuthority;
-    const deltaHeading = Math.max(
-      -maxTurnRate * safeDt,
-      Math.min(maxTurnRate * safeDt, angleDiff)
-    );
-    this.heading += deltaHeading;
-    this.turnRate = deltaHeading / Math.max(safeDt, 0.001);
+    if (this.state === 'startle') {
+      const deltaHeading = Math.max(
+        -maxTurnRate * safeDt,
+        Math.min(maxTurnRate * safeDt, angleDiff)
+      );
+      this.heading += deltaHeading;
+      this.yawVel = deltaHeading / Math.max(safeDt, 0.001);
+    } else {
+      const demanded = Math.max(
+        -maxTurnRate,
+        Math.min(maxTurnRate, angleDiff * 2.0)
+      );
+      const maxYawAccel = this.state === 'feed' ? 7.0 : 1.7;
+      const dv = demanded - this.yawVel;
+      this.yawVel += Math.max(
+        -maxYawAccel * safeDt,
+        Math.min(maxYawAccel * safeDt, dv)
+      );
+      this.heading += this.yawVel * safeDt;
+    }
+    this.turnRate = this.yawVel;
     this.smoothedTurn += (this.turnRate - this.smoothedTurn) * Math.min(1, safeDt * 6.5);
 
     // Burst-and-glide cadence for natural cruise; constant high speed for startle
@@ -656,10 +760,16 @@ export class KoiAgent {
       const targetSpeed = this.baseCruiseSpeed * 2.35;
       this.speed += (targetSpeed - this.speed) * Math.min(1, safeDt * 4.5);
     } else {
-      // Natural stroke -> glide cadence
+      // Natural stroke -> glide cadence, plus the round-5 drift cycle:
+      // every so often a cruising fish stops swimming and just coasts.
       const cadence = 0.78 + 0.34 * Math.max(0, Math.sin(this.glideClock * 1.35 + this.index));
-      const targetSpeed = this.baseCruiseSpeed * cadence;
-      this.speed += (targetSpeed - this.speed) * Math.min(1, safeDt * 2.4);
+      let targetSpeed = this.baseCruiseSpeed * cadence;
+      let ease = 2.4;
+      if (this.driftTime > 0) {
+        targetSpeed = this.baseCruiseSpeed * 0.13;
+        ease = 1.5; // settle into the coast gently, no braking jolt
+      }
+      this.speed += (targetSpeed - this.speed) * Math.min(1, safeDt * ease);
     }
 
     const dirX = Math.sin(this.heading);
@@ -704,9 +814,16 @@ export class KoiAgent {
         : this.state === 'feed'
         ? 1.15
         : 0.55 + 0.45 * Math.max(0, Math.sin(this.glideClock * 1.35 + this.index));
-    const freq = 2.8 + this.speed * 2.65;
+    const freq = 1.5 + this.speed * 2.9;
     this.swimPhase += freq * safeDt;
-    const tailAmp = 0.068 * this.length * beatBoost;
+    // Round 5: tail effort follows actual speed - a drifting fish's tail
+    // goes nearly still instead of beating on at cruise amplitude, and
+    // the beat itself slows as the fish slows.
+    const effort =
+      this.state === 'startle'
+        ? 1
+        : Math.max(0.22, Math.min(1.1, this.speed / Math.max(this.baseCruiseSpeed, 0.001)));
+    const tailAmp = 0.068 * this.length * beatBoost * effort;
     const turnBend = Math.max(-0.2, Math.min(0.2, -this.smoothedTurn * 0.055)) * this.length;
 
     const spineDeform = (zLocal) => {
@@ -733,6 +850,12 @@ export class KoiAgent {
     };
 
     deformGeom(this.bodyGeom);
+    // Round 5: the body is CPU-deformed every frame but its normals were
+    // left at the rest pose, so light and received shadows were sampled
+    // against a shape the fish no longer had - the crawling shadow and
+    // specular artifacts on the gray koi in the Dec 9 recording.
+    // Recompute so shading rides the actual swimming surface.
+    this.bodyGeom.computeVertexNormals();
     deformGeom(this.tailGeom);
     deformGeom(this.dorsalGeom);
 

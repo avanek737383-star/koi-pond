@@ -320,6 +320,94 @@ function createLilyPadGeometry(radius) {
   return geom;
 }
 
+function createLotusPetalTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  // Cream at the base blushing to pink at the tip (canvas bottom maps
+  // to the petal base through the texture flip).
+  const g = ctx.createLinearGradient(0, 256, 0, 0);
+  g.addColorStop(0.0, '#fff6ec');
+  g.addColorStop(0.45, '#fdeef4');
+  g.addColorStop(0.8, '#f9c3d8');
+  g.addColorStop(1.0, '#f28bb4');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 256);
+  // Soft blush pooled at the base
+  const rg = ctx.createRadialGradient(64, 252, 4, 64, 252, 150);
+  rg.addColorStop(0, 'rgba(240, 140, 180, 0.35)');
+  rg.addColorStop(1, 'rgba(240, 140, 180, 0)');
+  ctx.fillStyle = rg;
+  ctx.fillRect(0, 0, 128, 256);
+  // Faint veins running base to tip
+  ctx.strokeStyle = 'rgba(214, 120, 160, 0.18)';
+  ctx.lineWidth = 1.4;
+  for (let i = -2; i <= 2; i++) {
+    ctx.beginPath();
+    ctx.moveTo(64 + i * 8, 256);
+    ctx.quadraticCurveTo(64 + i * 16, 128, 64 + i * 22, 10);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createLotusPetalGeometry() {
+  // A bent plane: cupped across its width, tip curling back - the two
+  // curves that make a petal read as a petal instead of a cone.
+  const geom = new THREE.PlaneGeometry(0.13, 0.3, 3, 6);
+  geom.translate(0, 0.15, 0); // base at origin, tip at +0.30
+  const pos = geom.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const v = y / 0.3;
+    const cup = (x / 0.065) * (x / 0.065) * 0.028;
+    const curl = v * v * 0.12;
+    pos.setZ(i, cup + curl);
+  }
+  geom.computeVertexNormals();
+  return geom;
+}
+
+function buildLotusFlower() {
+  // Round 5 (Andrew, Dec 9 2026): the old flowers were a ring of pink
+  // cones around a ball - at pond scale they read as little star
+  // decals. This is a real lotus silhouette: two rings of shaped,
+  // gradient petals opening around a seed pod.
+  const flower = new THREE.Group();
+  const petalGeom = createLotusPetalGeometry();
+  const petalMat = new THREE.MeshStandardMaterial({
+    map: createLotusPetalTexture(),
+    roughness: 0.55,
+    side: THREE.DoubleSide,
+  });
+  const addRing = (count, radius, tilt, scale, y, phase) => {
+    for (let i = 0; i < count; i++) {
+      const pivot = new THREE.Group();
+      pivot.rotation.y = phase + (i / count) * Math.PI * 2;
+      const petal = new THREE.Mesh(petalGeom, petalMat);
+      petal.position.set(0, y, radius);
+      petal.rotation.x = tilt;
+      petal.scale.setScalar(scale);
+      pivot.add(petal);
+      flower.add(pivot);
+    }
+  };
+  addRing(8, 0.055, 1.02, 1.0, 0.0, 0);
+  addRing(6, 0.026, 0.48, 0.72, 0.035, Math.PI / 6);
+  const pod = new THREE.Mesh(
+    new THREE.SphereGeometry(0.052, 12, 10),
+    new THREE.MeshStandardMaterial({ color: 0xd9b23a, roughness: 0.5 })
+  );
+  pod.scale.set(1, 0.72, 1);
+  pod.position.y = 0.085;
+  flower.add(pod);
+  return flower;
+}
+
 function createSmoothRiverRockGeometry(seedOffset) {
   const geom = new THREE.IcosahedronGeometry(1, 2);
   const pos = geom.attributes.position;
@@ -397,6 +485,9 @@ export class PondScene {
     };
 
     this.shimmerTime = 0;
+    // Moving Light fade level (round 5): 1 = full dappled look,
+    // 0 = evenly lit pond. Eased toward the toggle state every frame.
+    this.dappleLevel = 1;
     this.sunFactor = {
       daylight: 0.9,
       goldenHour: 0.0,
@@ -443,8 +534,10 @@ export class PondScene {
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0002;
-    this.sunLight.shadow.normalBias = 0.03;
+    // Round 5: slightly deeper bias offsets - the gray koi in the Dec 9
+    // recording showed crawling shadow acne on its curved flank.
+    this.sunLight.shadow.bias = -0.00035;
+    this.sunLight.shadow.normalBias = 0.05;
     this.scene.add(this.sunLight);
 
     // Wide warm garden-pond lantern fill lights so night mode is rich and visible
@@ -475,6 +568,9 @@ export class PondScene {
       uIntensity: { value: 0.34 },
       uColor: { value: new THREE.Color('#aef6f0') },
     };
+    // Daylight-driven caustic strength before the Moving Light fade is
+    // applied each frame (round 5): effective = base x dappleLevel.
+    this.causticBaseIntensity = 0.34;
     const causticMat = new THREE.ShaderMaterial({
       uniforms: this.causticUniforms,
       transparent: true,
@@ -501,8 +597,22 @@ export class PondScene {
           float w2 = cos(p.y * 1.6 - t * 0.8 + sin(p.x * 1.3 + t * 0.5));
           float w3 = sin((p.x + p.y) * 1.1 - t * 0.65);
           float combined = (w1 * w2 + w3 * 0.5) * 0.5 + 0.5;
-          float ridge = smoothstep(0.78, 0.995, combined);
-          float alpha = clamp(ridge * uIntensity, 0.0, 0.42);
+          // Round 5 (Andrew, Dec 9 2026): MORE of the big soft
+          // sunlight-through-clouds patches, LESS of the hard webbing
+          // lines. A low-frequency cloud field - broad soft pools of
+          // light drifting slowly - now carries most of the brightness
+          // and covers more of the bed; the fine ridge webbing is
+          // fainter and mostly lives inside the bright pools, as
+          // texture rather than streaks.
+          vec2 q = vWorldXZ * 0.16;
+          float ct = uTime * 0.16;
+          float c1 = sin(q.x * 1.35 + ct + cos(q.y * 1.05 - ct * 0.8));
+          float c2 = cos(q.y * 1.55 - ct * 0.85 + sin(q.x * 0.95 + ct * 0.6));
+          float c3 = sin((q.x - q.y) * 0.8 + ct * 0.5);
+          float cloudField = (c1 * c2 + c3 * 0.45) * 0.5 + 0.5;
+          float cloud = smoothstep(0.52, 0.96, cloudField);
+          float ridge = smoothstep(0.80, 0.995, combined) * (0.25 + 0.75 * cloud);
+          float alpha = clamp((cloud * 0.85 + ridge * 0.30) * uIntensity, 0.0, 0.46);
           gl_FragColor = vec4(uColor, alpha);
         }
       `,
@@ -541,6 +651,7 @@ export class PondScene {
       uDaylight: { value: 0.9 },
       uCalm: { value: 1.0 },
       uBreezeTime: { value: 0 },
+      uDapple: { value: 1.0 },
       uRipples: { value: this.rippleSlots },
       uRipplesEnabled: { value: 1.0 },
       uRefractionTex: { value: this.refractionRT.texture },
@@ -571,6 +682,7 @@ export class PondScene {
         uniform float uDaylight;
         uniform float uCalm;
         uniform float uBreezeTime;
+        uniform float uDapple;
         uniform vec4 uRipples[${MAX_RIPPLES}];
         uniform float uRipplesEnabled;
         uniform sampler2D uRefractionTex;
@@ -580,10 +692,13 @@ export class PondScene {
 
         void main() {
           vec2 p = vWorldPos.xz;
-          // Gentle continuous surface breeze ripples
+          // Gentle continuous surface breeze ripples. Round 5: the whole
+          // breeze wobble is gated by uDapple (the Moving Light level) -
+          // at zero the surface goes glass-flat so the pond reads as
+          // evenly lit, with no moving distortion or glint.
           float bt = uBreezeTime * uCalm;
-          float nx = sin(p.x * 1.55 + bt * 1.5) * 0.018 + cos(p.y * 2.1 - bt * 1.12) * 0.014;
-          float nz = cos(p.y * 1.65 + bt * 1.25) * 0.018 + sin(p.x * 1.85 + bt * 0.95) * 0.014;
+          float nx = (sin(p.x * 1.55 + bt * 1.5) * 0.018 + cos(p.y * 2.1 - bt * 1.12) * 0.014) * uDapple;
+          float nz = (cos(p.y * 1.65 + bt * 1.25) * 0.018 + sin(p.x * 1.85 + bt * 0.95) * 0.014) * uDapple;
 
           float rippleHighlight = 0.0;
           if (uRipplesEnabled > 0.5) {
@@ -617,7 +732,9 @@ export class PondScene {
 
           vec3 H = normalize(uSunDir + V);
           float ndoth = clamp(dot(N, H), 0.0, 1.0);
-          float spec = pow(ndoth, 64.0) * (0.28 + 0.45 * uDaylight);
+          // The sun glint is part of the moving-light look: it fades out
+          // with uDapple so OFF leaves no localized hot spot on the water.
+          float spec = pow(ndoth, 64.0) * (0.28 + 0.45 * uDaylight) * uDapple;
 
           float distCenter = clamp(length(p) / 18.0, 0.0, 1.0);
           vec3 waterTint = mix(uShallowColor, uDeepColor, distCenter * 0.65);
@@ -730,16 +847,6 @@ export class PondScene {
       color: 0x2a5233,
       roughness: 0.72,
     });
-    const petalMat = new THREE.MeshStandardMaterial({
-      color: 0xfac2d2,
-      roughness: 0.38,
-      side: THREE.DoubleSide,
-    });
-    const stamenMat = new THREE.MeshStandardMaterial({
-      color: 0xf7cf52,
-      roughness: 0.42,
-    });
-
     const padMats = [this.padMat];
     for (const tint of ['#dfeeda', '#cfe0c2']) {
       const m = this.padMat.clone();
@@ -767,6 +874,21 @@ export class PondScene {
       [2.8, -3.5, 0.47, false],
       [-0.8, -4.4, 0.44, false],
       [0.2, 4.4, 0.52, true],
+      // Round 5 (Andrew, Dec 9 2026): more pads - 18 -> 30 - spread
+      // wider, including pads that crop at the edges of the top view,
+      // which he explicitly said is fine. Pad look itself unchanged.
+      [7.4, 2.9, 0.55, false],
+      [-7.5, -0.9, 0.6, false],
+      [7.6, -1.2, 0.48, false],
+      [-7.3, 3.1, 0.5, true],
+      [0.9, 4.9, 0.55, false],
+      [-3.2, 4.6, 0.47, false],
+      [3.4, -4.7, 0.52, false],
+      [-1.9, -4.8, 0.5, false],
+      [6.9, 4.3, 0.44, false],
+      [-6.8, -4.2, 0.52, true],
+      [1.3, 1.1, 0.4, false],
+      [-1.6, -1.3, 0.43, false],
     ];
 
     for (let i = 0; i < padSpots.length; i++) {
@@ -789,19 +911,8 @@ export class PondScene {
       padGroup.add(stem);
 
       if (hasFlower) {
-        const flower = new THREE.Group();
-        flower.position.y = 0.04;
-        for (let p = 0; p < 10; p++) {
-          const petal = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.24, 6), petalMat);
-          const a = (p / 10) * Math.PI * 2;
-          petal.position.set(Math.cos(a) * 0.1, 0.08, Math.sin(a) * 0.1);
-          petal.rotation.z = -Math.cos(a) * 0.68;
-          petal.rotation.x = Math.sin(a) * 0.68;
-          flower.add(petal);
-        }
-        const center = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 10), stamenMat);
-        center.position.y = 0.08;
-        flower.add(center);
+        const flower = buildLotusFlower();
+        flower.position.y = 0.045;
         padGroup.add(flower);
       }
 
@@ -817,13 +928,21 @@ export class PondScene {
     const bambooMat = new THREE.MeshStandardMaterial({ map: createBambooTexture(), roughness: 0.5 });
     const reedHeadMat = new THREE.MeshStandardMaterial({ color: 0x66442d, roughness: 0.88 });
 
+    // Round 5 (Andrew, Dec 9 2026): denser planting - the six corner
+    // clusters grow, and four mid-edge clusters join them, so cattails
+    // and bamboo ring the pond instead of sprinkling the corners.
+    // Stalk count 36 -> 71.
     const reedClusters = [
-      [-6.5, -3.7, 7],
-      [6.7, -3.6, 6],
-      [-6.3, 3.8, 6],
-      [6.5, 3.7, 7],
-      [-7.0, 0.2, 5],
-      [7.1, -0.3, 5],
+      [-6.5, -3.7, 9],
+      [6.7, -3.6, 8],
+      [-6.3, 3.8, 8],
+      [6.5, 3.7, 9],
+      [-7.0, 0.2, 7],
+      [7.1, -0.3, 7],
+      [-2.5, -4.6, 6],
+      [2.8, -4.7, 6],
+      [-2.8, 4.7, 6],
+      [3.1, 4.6, 5],
     ];
 
     for (const [cx, cz, count] of reedClusters) {
@@ -832,9 +951,9 @@ export class PondScene {
         const height = isBamboo ? 2.6 + rng() * 1.1 : 2.0 + rng() * 0.8;
         const stalk = new THREE.Group();
         stalk.position.set(
-          cx + (rng() - 0.5) * 1.1,
+          cx + (rng() - 0.5) * 1.25,
           this.bounds.floorY,
-          cz + (rng() - 0.5) * 1.1
+          cz + (rng() - 0.5) * 1.25
         );
 
         let shaftMat = bambooMat;
@@ -1021,7 +1140,7 @@ export class PondScene {
     this.pondGlowA.intensity = (1.0 - d) * 1.8 * lanternBoost;
     this.pondGlowB.intensity = (1.0 - d) * 1.4 * lanternBoost;
 
-    this.causticUniforms.uIntensity.value = 0.20 + d * 0.30;
+    this.causticBaseIntensity = 0.20 + d * 0.30;
     this.causticUniforms.uColor.value.copy(
       new THREE.Color('#8bb8f2').lerp(new THREE.Color('#a6f4ef'), d)
     );
@@ -1200,9 +1319,24 @@ export class PondScene {
     // Moving light (Andrew, Dec 8 2026): the drifting daylight/moonlight
     // dapple runs on its own clock so Options can freeze it; tap ripples
     // keep real time on uTime.
-    if (this.options.shimmer !== false) this.shimmerTime += dt;
+    // Round 5 (Andrew, Dec 9 2026): OFF no longer just freezes the
+    // dapple - the dapple level fades to zero, taking the caustic light
+    // patches, the surface sun glint and the breeze wobble with it, so
+    // the pond is lit EVENLY with no localized hot spot. ON fades the
+    // full dappled moving-light look back in.
+    const dappleTarget = this.options.shimmer === false ? 0 : 1;
+    this.dappleLevel +=
+      (dappleTarget - this.dappleLevel) * Math.min(1, dt * 2.2);
+    if (Math.abs(dappleTarget - this.dappleLevel) < 0.002) {
+      this.dappleLevel = dappleTarget;
+    }
+    if (this.dappleLevel > 0.01) this.shimmerTime += dt * this.dappleLevel;
     this.waterUniforms.uBreezeTime.value = this.shimmerTime;
+    this.waterUniforms.uDapple.value = this.dappleLevel;
     this.causticUniforms.uTime.value = this.shimmerTime;
+    this.causticUniforms.uIntensity.value =
+      this.causticBaseIntensity * this.dappleLevel;
+    this.causticMesh.visible = this.dappleLevel > 0.01;
 
     if (this.cameraLerp.active) {
       const k = Math.min(1, dt * 4.8);
