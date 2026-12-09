@@ -21,8 +21,8 @@ function seededRng(seed) {
 
 function createKoiTexture(variety, seed) {
   const rng = seededRng(seed);
-  const w = 512;
-  const h = 256;
+  const w = 1024;
+  const h = 512;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -57,22 +57,28 @@ function createKoiTexture(variety, seed) {
   ctx.fillRect(0, 0, w, h);
 
   const paintBlob = (color, cx, cy, rx, ry, rot = 0) => {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(rot);
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    // Feathered edges (Andrew, Dec 8 2026): hard vector ellipses read as
+    // fake - real koi markings bleed softly into the base color.
+    for (const [scale, alpha] of [[1.3, 0.3], [1.12, 0.5], [1.0, 0.92]]) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(rot);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx * scale, ry * scale, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
   };
 
   const paintPattern = (color, count, minR, maxR) => {
     for (let i = 0; i < count; i++) {
-      const cy = 28 + rng() * (h - 68);
+      const cy = h * 0.11 + rng() * h * 0.74;
       const cx = w * (0.26 + rng() * 0.48);
-      const rx = minR + rng() * (maxR - minR);
-      const ry = minR * 0.9 + rng() * (maxR - minR) * 1.25;
+      const rx = (minR + rng() * (maxR - minR)) * (w / 512);
+      const ry = (minR * 0.9 + rng() * (maxR - minR) * 1.25) * (w / 512);
       const rot = (rng() - 0.5) * 0.85;
       paintBlob(color, cx, cy, rx, ry, rot);
       paintBlob(
@@ -103,12 +109,18 @@ function createKoiTexture(variety, seed) {
     paintPattern('#faf7f0', 4, 28, 56);
     paintPattern('#e94b28', 4, 26, 50);
   } else if (variety === 'tancho') {
-    paintBlob('#de2a1d', w * 0.5, 32, 30, 22, 0);
+    paintBlob('#de2a1d', w * 0.5, h * 0.125, 60, 44, 0);
   } else if (variety === 'ki_utsuri') {
     paintPattern('#f3b22d', 5, 28, 56);
   } else if (variety === 'asagi') {
     paintBlob('#ec6932', w * 0.14, h * 0.45, 42, 82, 0);
     paintBlob('#ec6932', w * 0.86, h * 0.45, 42, 82, 0);
+  }
+
+  // Fine body mottle so the flanks are not flat vector color
+  for (let i = 0; i < 1500; i++) {
+    ctx.fillStyle = rng() < 0.5 ? 'rgba(255,255,255,0.045)' : 'rgba(20,16,8,0.045)';
+    ctx.fillRect(rng() * w, rng() * h, 2.2, 2.2);
   }
 
   // Subtle dorsal sheen & delicate scale pattern
@@ -724,10 +736,17 @@ export class KoiAgent {
     deformGeom(this.tailGeom);
     deformGeom(this.dorsalGeom);
 
-    // Gentle sculling pectoral fins
+    // Sculling fins (Andrew, Dec 8 2026): EVERY fin must visibly move -
+    // the pelvic fins were built but never animated and read as glued on.
+    // Pectorals row; pelvics trail a half-beat behind.
     const finStroke = Math.sin(this.swimPhase * 0.72) * 0.24;
     this.leftFin.rotation.y = finStroke;
     this.rightFin.rotation.y = -finStroke;
+    this.leftFin.rotation.x = Math.sin(this.swimPhase * 0.72 - 0.55) * 0.10;
+    this.rightFin.rotation.x = Math.sin(this.swimPhase * 0.72 - 0.55) * 0.10;
+    const pelvicStroke = Math.sin(this.swimPhase * 0.72 - 0.95) * 0.16;
+    this.pelvicL.rotation.y = pelvicStroke;
+    this.pelvicR.rotation.y = -pelvicStroke;
   }
 
   dispose() {

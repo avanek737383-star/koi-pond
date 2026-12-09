@@ -193,49 +193,110 @@ function createFloorTexture(style) {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
-function createLilyPadTexture(baseHex) {
-  const size = 256;
+function createLilyPadTexture(baseHex, seed = 1) {
+  const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
+  let s = (seed * 2654435761) >>> 0;
+  const rng = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 
   const c = new THREE.Color(baseHex);
   const cx = size * 0.5;
   const cy = size * 0.5;
 
-  const rad = ctx.createRadialGradient(cx, cy, 8, cx, cy, size * 0.5);
-  rad.addColorStop(0, c.clone().offsetHSL(0.01, 0.05, 0.08).getStyle());
-  rad.addColorStop(0.75, c.getStyle());
-  rad.addColorStop(1, c.clone().offsetHSL(-0.02, 0.06, -0.09).getStyle());
+  const rad = ctx.createRadialGradient(cx, cy, 10, cx, cy, size * 0.52);
+  rad.addColorStop(0, c.clone().offsetHSL(0.015, 0.06, 0.10).getStyle());
+  rad.addColorStop(0.7, c.getStyle());
+  rad.addColorStop(1, c.clone().offsetHSL(-0.02, 0.05, -0.10).getStyle());
   ctx.fillStyle = rad;
   ctx.fillRect(0, 0, size, size);
 
-  // Subtle botanical veins
-  ctx.strokeStyle = 'rgba(220, 250, 200, 0.16)';
-  ctx.lineWidth = 1.5;
-  for (let i = 0; i < 14; i++) {
-    const a = (i / 14) * Math.PI * 2;
+  // Mottling (Andrew, Dec 8 2026): the CC0 photo pads carried hard striped
+  // lines from the source photo - he asked for pure green with proper
+  // mottling instead. Hundreds of soft cloudy blotches, no lines.
+  for (let i = 0; i < 300; i++) {
+    const a = rng() * Math.PI * 2;
+    const rr = Math.pow(rng(), 0.6) * size * 0.48;
+    const x = cx + Math.cos(a) * rr;
+    const y = cy + Math.sin(a) * rr;
+    const r = 8 + rng() * 44;
+    const tone = rng();
+    const col = tone < 0.45
+      ? c.clone().offsetHSL(0.02, 0.05, 0.07 + rng() * 0.05)
+      : tone < 0.85
+        ? c.clone().offsetHSL(-0.01, 0.04, -0.06 - rng() * 0.05)
+        : c.clone().offsetHSL(0.06, 0.10, 0.03);
+    const style = col.getStyle();
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, style.replace('rgb', 'rgba').replace(')', `,${(0.05 + rng() * 0.09).toFixed(3)})`));
+    g.addColorStop(1, style.replace('rgb', 'rgba').replace(')', ',0)'));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Faint CURVED veins - botanical, not spokes
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2 + (rng() - 0.5) * 0.2;
+    const bend = (rng() - 0.5) * 0.35;
+    const x2 = cx + Math.cos(a) * size * 0.47;
+    const y2 = cy + Math.sin(a) * size * 0.47;
+    const mx = cx + Math.cos(a + bend) * size * 0.24;
+    const my = cy + Math.sin(a + bend) * size * 0.24;
+    ctx.strokeStyle = `rgba(225, 250, 205, ${(0.045 + rng() * 0.03).toFixed(3)})`;
+    ctx.lineWidth = 1.6 + rng() * 1.6;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + Math.cos(a) * size * 0.48, cy + Math.sin(a) * size * 0.48);
+    ctx.quadraticCurveTo(mx, my, x2, y2);
     ctx.stroke();
+  }
+
+  // Fine grain
+  for (let i = 0; i < 2600; i++) {
+    ctx.fillStyle = rng() < 0.5 ? 'rgba(255,255,230,0.05)' : 'rgba(0,40,0,0.05)';
+    ctx.fillRect(rng() * size, rng() * size, 1.6, 1.6);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   return tex;
 }
 
-const padTextureLoader = new THREE.TextureLoader();
-function loadPadTexture(style, onFallback) {
-  // Photographic lily pad (Andrew, Dec 8 2026): a real pad photograph
-  // (StockSnap, CC0) cropped inside one big pad, so the whole disc is
-  // leaf - veins, mottling, droplets and all. Canvas painter is fallback.
-  const tex = padTextureLoader.load('/static/textures/lily-pad.jpg', undefined, undefined, onFallback);
+function createBambooTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, 64, 0);
+  g.addColorStop(0, '#3c6b34');
+  g.addColorStop(0.5, '#5d8c4e');
+  g.addColorStop(1, '#3c6b34');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 256);
+  // Node rings: bamboo reads as bamboo because of its joints
+  for (let y = 26; y < 256; y += 58) {
+    ctx.fillStyle = 'rgba(28, 50, 22, 0.55)';
+    ctx.fillRect(0, y, 64, 5);
+    ctx.fillStyle = 'rgba(216, 240, 190, 0.35)';
+    ctx.fillRect(0, y + 5, 64, 3);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 2);
   return tex;
+}
+
+function loadPadTexture(style, onFallback) {
+  // Mottled-green painter is the pad texture now (see createLilyPadTexture).
+  // The photo stays on disk under /static/textures/ but is no longer loaded.
+  return createLilyPadTexture(style.padColor, 7);
 }
 
 function createLilyPadGeometry(radius) {
@@ -332,8 +393,10 @@ export class PondScene {
       reeds: true,
       ripples: true,
       ambient: true,
+      shimmer: true,
     };
 
+    this.shimmerTime = 0;
     this.sunFactor = {
       daylight: 0.9,
       goldenHour: 0.0,
@@ -372,7 +435,7 @@ export class PondScene {
     this.sunLight = new THREE.DirectionalLight(0xfff5e0, 1.85);
     this.sunLight.position.set(7, 15, 6);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 1;
     this.sunLight.shadow.camera.far = 42;
     const d = 16;
@@ -380,7 +443,8 @@ export class PondScene {
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.bias = -0.0002;
+    this.sunLight.shadow.normalBias = 0.03;
     this.scene.add(this.sunLight);
 
     // Wide warm garden-pond lantern fill lights so night mode is rich and visible
@@ -437,8 +501,8 @@ export class PondScene {
           float w2 = cos(p.y * 1.6 - t * 0.8 + sin(p.x * 1.3 + t * 0.5));
           float w3 = sin((p.x + p.y) * 1.1 - t * 0.65);
           float combined = (w1 * w2 + w3 * 0.5) * 0.5 + 0.5;
-          float ridge = smoothstep(0.68, 0.98, combined);
-          float alpha = clamp(ridge * uIntensity, 0.0, 0.35);
+          float ridge = smoothstep(0.78, 0.995, combined);
+          float alpha = clamp(ridge * uIntensity, 0.0, 0.42);
           gl_FragColor = vec4(uColor, alpha);
         }
       `,
@@ -476,6 +540,7 @@ export class PondScene {
       uSunDir: { value: new THREE.Vector3(0.35, 0.85, 0.3).normalize() },
       uDaylight: { value: 0.9 },
       uCalm: { value: 1.0 },
+      uBreezeTime: { value: 0 },
       uRipples: { value: this.rippleSlots },
       uRipplesEnabled: { value: 1.0 },
       uRefractionTex: { value: this.refractionRT.texture },
@@ -505,6 +570,7 @@ export class PondScene {
         uniform vec3 uSunDir;
         uniform float uDaylight;
         uniform float uCalm;
+        uniform float uBreezeTime;
         uniform vec4 uRipples[${MAX_RIPPLES}];
         uniform float uRipplesEnabled;
         uniform sampler2D uRefractionTex;
@@ -515,7 +581,7 @@ export class PondScene {
         void main() {
           vec2 p = vWorldPos.xz;
           // Gentle continuous surface breeze ripples
-          float bt = uTime * uCalm;
+          float bt = uBreezeTime * uCalm;
           float nx = sin(p.x * 1.55 + bt * 1.5) * 0.018 + cos(p.y * 2.1 - bt * 1.12) * 0.014;
           float nz = cos(p.y * 1.65 + bt * 1.25) * 0.018 + sin(p.x * 1.85 + bt * 0.95) * 0.014;
 
@@ -559,7 +625,7 @@ export class PondScene {
           if (uUseRefraction > 0.5) {
             vec2 ndc = vClipPos.xy / max(vClipPos.w, 0.0001);
             vec2 screenUV = ndc * 0.5 + 0.5;
-            vec2 refractedUV = clamp(screenUV + vec2(nx, nz) * mix(0.05, 0.22, uCalm), vec2(0.002), vec2(0.998));
+            vec2 refractedUV = clamp(screenUV + vec2(nx, nz) * mix(0.04, 0.17, uCalm), vec2(0.002), vec2(0.998));
             vec3 underCol = texture2D(uRefractionTex, refractedUV).rgb;
 
             // Blend refracted underwater scene with subtle water surface sheen & ripple glints
@@ -659,7 +725,7 @@ export class PondScene {
       metalness: 0.04,
       side: THREE.DoubleSide,
     });
-    this.padMat.color.set(new THREE.Color(style.padColor).lerp(new THREE.Color('#ffffff'), 0.45));
+    this.padMat.color.set('#ffffff');
     const stemMat = new THREE.MeshStandardMaterial({
       color: 0x2a5233,
       roughness: 0.72,
@@ -674,6 +740,14 @@ export class PondScene {
       roughness: 0.42,
     });
 
+    const padMats = [this.padMat];
+    for (const tint of ['#dfeeda', '#cfe0c2']) {
+      const m = this.padMat.clone();
+      m.color.set(tint);
+      padMats.push(m);
+    }
+    this.padMats = padMats;
+
     const padSpots = [
       [-4.6, -2.6, 0.74, true],
       [-3.5, -3.4, 0.52, false],
@@ -686,6 +760,13 @@ export class PondScene {
       [5.8, -2.1, 0.46, false],
       [0.6, -3.9, 0.58, false],
       [-1.4, 3.7, 0.5, false],
+      [1.9, 3.9, 0.62, false],
+      [-2.6, -3.8, 0.55, false],
+      [6.1, 0.4, 0.5, false],
+      [-6.2, 0.6, 0.57, false],
+      [2.8, -3.5, 0.47, false],
+      [-0.8, -4.4, 0.44, false],
+      [0.2, 4.4, 0.52, true],
     ];
 
     for (let i = 0; i < padSpots.length; i++) {
@@ -693,7 +774,7 @@ export class PondScene {
       const padGroup = new THREE.Group();
       padGroup.position.set(px, 0.028, pz);
 
-      const padMesh = new THREE.Mesh(createLilyPadGeometry(rad), this.padMat);
+      const padMesh = new THREE.Mesh(createLilyPadGeometry(rad), padMats[i % padMats.length]);
       padMesh.rotation.y = rng() * Math.PI * 2;
       padMesh.castShadow = true;
       padMesh.receiveShadow = true;
@@ -733,14 +814,16 @@ export class PondScene {
 
     // 3. Bamboo & Cattail Reeds
     const reedMat = new THREE.MeshStandardMaterial({ color: 0x3d6b3a, roughness: 0.6 });
-    const bambooMat = new THREE.MeshStandardMaterial({ color: 0x4a7a41, roughness: 0.5 });
+    const bambooMat = new THREE.MeshStandardMaterial({ map: createBambooTexture(), roughness: 0.5 });
     const reedHeadMat = new THREE.MeshStandardMaterial({ color: 0x66442d, roughness: 0.88 });
 
     const reedClusters = [
-      [-6.5, -3.7, 5],
-      [6.7, -3.6, 4],
-      [-6.3, 3.8, 4],
-      [6.5, 3.7, 5],
+      [-6.5, -3.7, 7],
+      [6.7, -3.6, 6],
+      [-6.3, 3.8, 6],
+      [6.5, 3.7, 7],
+      [-7.0, 0.2, 5],
+      [7.1, -0.3, 5],
     ];
 
     for (const [cx, cz, count] of reedClusters) {
@@ -754,9 +837,14 @@ export class PondScene {
           cz + (rng() - 0.5) * 1.1
         );
 
+        let shaftMat = bambooMat;
+        if (!isBamboo) {
+          shaftMat = reedMat.clone();
+          shaftMat.color.offsetHSL((rng() - 0.5) * 0.03, 0.02, (rng() - 0.5) * 0.06);
+        }
         const shaft = new THREE.Mesh(
           new THREE.CylinderGeometry(isBamboo ? 0.026 : 0.013, isBamboo ? 0.036 : 0.02, height, 8),
-          isBamboo ? bambooMat : reedMat
+          shaftMat
         );
         shaft.position.y = height * 0.5;
         shaft.castShadow = true;
@@ -844,8 +932,9 @@ export class PondScene {
       this.padMat.needsUpdate = true;
     });
     this.padMat.map = this.padTex;
-    this.padMat.color.set(new THREE.Color(style.padColor).lerp(new THREE.Color('#ffffff'), 0.45));
+    this.padMat.color.set('#ffffff');
     this.padMat.needsUpdate = true;
+    for (const m of this.padMats || []) { if (m !== this.padMat) { m.map = this.padTex; m.needsUpdate = true; } }
 
     this._updateLightingFromSun();
   }
@@ -932,7 +1021,7 @@ export class PondScene {
     this.pondGlowA.intensity = (1.0 - d) * 1.8 * lanternBoost;
     this.pondGlowB.intensity = (1.0 - d) * 1.4 * lanternBoost;
 
-    this.causticUniforms.uIntensity.value = 0.16 + d * 0.26;
+    this.causticUniforms.uIntensity.value = 0.20 + d * 0.30;
     this.causticUniforms.uColor.value.copy(
       new THREE.Color('#8bb8f2').lerp(new THREE.Color('#a6f4ef'), d)
     );
@@ -1108,7 +1197,12 @@ export class PondScene {
     this.elapsed += dt;
 
     this.waterUniforms.uTime.value = this.elapsed;
-    this.causticUniforms.uTime.value = this.elapsed;
+    // Moving light (Andrew, Dec 8 2026): the drifting daylight/moonlight
+    // dapple runs on its own clock so Options can freeze it; tap ripples
+    // keep real time on uTime.
+    if (this.options.shimmer !== false) this.shimmerTime += dt;
+    this.waterUniforms.uBreezeTime.value = this.shimmerTime;
+    this.causticUniforms.uTime.value = this.shimmerTime;
 
     if (this.cameraLerp.active) {
       const k = Math.min(1, dt * 4.8);

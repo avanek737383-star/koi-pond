@@ -13,6 +13,7 @@ const DEFAULT_PREFS = {
   reeds: true,
   ripples: true,
   ambient: true,
+  shimmer: true,
   lightingMode: 'auto',
 };
 
@@ -106,6 +107,7 @@ const toggleLeaves = document.getElementById('toggle-leaves');
 const toggleRocks = document.getElementById('toggle-rocks');
 const toggleReeds = document.getElementById('toggle-reeds');
 const toggleRipples = document.getElementById('toggle-ripples');
+const toggleShimmer = document.getElementById('toggle-shimmer');
 const toggleAmbient = document.getElementById('toggle-ambient');
 
 const prefs = loadPrefs();
@@ -212,6 +214,7 @@ pond.setOptions({
   rocks: prefs.rocks,
   reeds: prefs.reeds,
   ripples: prefs.ripples,
+  shimmer: prefs.shimmer,
   ambient: prefs.ambient,
 });
 pond.setViewMode(prefs.viewMode);
@@ -604,6 +607,7 @@ toggleLeaves.checked = prefs.leaves;
 toggleRocks.checked = prefs.rocks;
 toggleReeds.checked = prefs.reeds;
 toggleRipples.checked = prefs.ripples;
+toggleShimmer.checked = prefs.shimmer;
 toggleAmbient.checked = prefs.ambient;
 
 koiCountSlider.addEventListener('input', () => {
@@ -624,6 +628,7 @@ bindToggle(toggleLeaves, 'leaves');
 bindToggle(toggleRocks, 'rocks');
 bindToggle(toggleReeds, 'reeds');
 bindToggle(toggleRipples, 'ripples');
+bindToggle(toggleShimmer, 'shimmer');
 bindToggle(toggleAmbient, 'ambient');
 
 // Two-click clear stats confirmation
