@@ -1,0 +1,6 @@
+Pond bed photographs: ambientCG (CC0, public domain)
+- bed-zen.jpg / bed-zen-normal.jpg: Gravel035 (riverbed gravel)
+- bed-lush.jpg / bed-lush-normal.jpg: Gravel042 (shore pebbles and leaves)
+- bed-crystal.jpg / bed-crystal-normal.jpg: Gravel037 (light clean gravel)
+- bed-lantern.jpg / bed-lantern-normal.jpg: Gravel024 (dark gravel)
+Color + normal maps, 1K, recompressed for the web. ambientcg.com

@@ -5,6 +5,7 @@ import { KoiAgent } from './koi.js';
 export const POND_STYLES = {
   zen: {
     label: 'Zen Stone',
+    floorPhoto: '/static/textures/bed-zen.jpg', floorNormal: '/static/textures/bed-zen-normal.jpg', floorTint: '#d9dfe3',
     floorBase: '#495a57',
     floorSpeck1: '#313d3b',
     floorSpeck2: '#6b7e7a',
@@ -19,6 +20,7 @@ export const POND_STYLES = {
   },
   lush: {
     label: 'Lush Garden',
+    floorPhoto: '/static/textures/bed-lush.jpg', floorNormal: '/static/textures/bed-lush-normal.jpg', floorTint: '#d3e2c6',
     floorBase: '#3c5038',
     floorSpeck1: '#283825',
     floorSpeck2: '#5c7852',
@@ -33,6 +35,7 @@ export const POND_STYLES = {
   },
   crystal: {
     label: 'Crystal Spring',
+    floorPhoto: '/static/textures/bed-crystal.jpg', floorNormal: '/static/textures/bed-crystal-normal.jpg', floorTint: '#ffffff',
     floorBase: '#878b7e',
     floorSpeck1: '#686d62',
     floorSpeck2: '#aeb2a3',
@@ -47,6 +50,7 @@ export const POND_STYLES = {
   },
   lantern: {
     label: 'Midnight Lantern',
+    floorPhoto: '/static/textures/bed-lantern.jpg', floorNormal: '/static/textures/bed-lantern-normal.jpg', floorTint: '#9fb0cc',
     floorBase: '#38404d',
     floorSpeck1: '#232933',
     floorSpeck2: '#535d6e',
@@ -62,6 +66,17 @@ export const POND_STYLES = {
 };
 
 const MAX_RIPPLES = 16;
+
+const floorTextureLoader = new THREE.TextureLoader();
+function loadPhotoTexture(path, srgb, onError) {
+  const tex = floorTextureLoader.load(path, undefined, undefined, onError);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 4);
+  tex.anisotropy = 4;
+  if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 function createFloorTexture(style) {
   const size = 1024;
@@ -779,7 +794,25 @@ export class PondScene {
     this.options.style = POND_STYLES[styleKey] ? styleKey : 'zen';
 
     if (this.floorMat.map) this.floorMat.map.dispose();
-    this.floorMat.map = createFloorTexture(style);
+    if (this.floorMat.normalMap) this.floorMat.normalMap.dispose();
+    if (style.floorPhoto) {
+      // Photographic bed (Andrew, Dec 8, 2026): real pond-bed photographs
+      // with normal maps, the way the reference app cheats. The painted
+      // canvas texture stays as the fallback if a photo fails to load.
+      const fallback = () => {
+        this.floorMat.map = createFloorTexture(style);
+        this.floorMat.normalMap = null;
+        this.floorMat.needsUpdate = true;
+      };
+      this.floorMat.map = loadPhotoTexture(style.floorPhoto, true, fallback);
+      this.floorMat.normalMap = loadPhotoTexture(style.floorNormal, false, undefined);
+      // ambientCG normals are DirectX-flavored; negative Y converts them.
+      this.floorMat.normalScale.set(0.85, -0.85);
+    } else {
+      this.floorMat.map = createFloorTexture(style);
+      this.floorMat.normalMap = null;
+    }
+    this.floorMat.color.set(style.floorTint || '#ffffff');
     this.floorMat.needsUpdate = true;
 
     this.rockMat.color.set(style.rockColor);
