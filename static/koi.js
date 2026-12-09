@@ -619,8 +619,16 @@ export class KoiAgent {
     while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
     while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
 
-    const maxTurnRate =
-      this.state === 'startle' ? 11.5 : this.state === 'feed' ? 3.8 : 1.45;
+    const baseTurnRate =
+      this.state === 'startle' ? 11.5 : this.state === 'feed' ? 3.8 : 1.25;
+    // A fish turns by swimming through the turn (Andrew, Dec 8 2026):
+    // turn authority scales with forward speed, so a gliding fish arcs
+    // wide and lazy instead of pivoting in place. Startle keeps its snap -
+    // a real fish's C-start is the one honest pivot it owns.
+    const speedAuthority = this.state === 'startle'
+      ? 1
+      : Math.min(1, Math.max(0.18, this.speed / Math.max(this.baseCruiseSpeed, 0.001)));
+    const maxTurnRate = baseTurnRate * speedAuthority;
     const deltaHeading = Math.max(
       -maxTurnRate * safeDt,
       Math.min(maxTurnRate * safeDt, angleDiff)

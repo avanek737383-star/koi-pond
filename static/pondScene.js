@@ -227,6 +227,17 @@ function createLilyPadTexture(baseHex) {
   return tex;
 }
 
+const padTextureLoader = new THREE.TextureLoader();
+function loadPadTexture(style, onFallback) {
+  // Photographic lily pad (Andrew, Dec 8 2026): a real pad photograph
+  // (StockSnap, CC0) cropped inside one big pad, so the whole disc is
+  // leaf - veins, mottling, droplets and all. Canvas painter is fallback.
+  const tex = padTextureLoader.load('/static/textures/lily-pad.jpg', undefined, undefined, onFallback);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 function createLilyPadGeometry(radius) {
   const shape = new THREE.Shape();
   const notchAngle = 0.28;
@@ -636,13 +647,19 @@ export class PondScene {
 
     // 2. Veined Floating Lily Pads + Stems + Lotus Flowers
     const style = POND_STYLES[this.options.style] || POND_STYLES.zen;
-    this.padTex = createLilyPadTexture(style.padColor);
+    this.padTex = loadPadTexture(style, () => {
+      this.padTex = createLilyPadTexture(style.padColor);
+      this.padMat.map = this.padTex;
+      this.padMat.color.set('#ffffff');
+      this.padMat.needsUpdate = true;
+    });
     this.padMat = new THREE.MeshStandardMaterial({
       map: this.padTex,
       roughness: 0.52,
       metalness: 0.04,
       side: THREE.DoubleSide,
     });
+    this.padMat.color.set(new THREE.Color(style.padColor).lerp(new THREE.Color('#ffffff'), 0.45));
     const stemMat = new THREE.MeshStandardMaterial({
       color: 0x2a5233,
       roughness: 0.72,
@@ -820,8 +837,14 @@ export class PondScene {
 
     this.rockMat.color.set(style.rockColor);
     if (this.padTex) this.padTex.dispose();
-    this.padTex = createLilyPadTexture(style.padColor);
+    this.padTex = loadPadTexture(style, () => {
+      this.padTex = createLilyPadTexture(style.padColor);
+      this.padMat.map = this.padTex;
+      this.padMat.color.set('#ffffff');
+      this.padMat.needsUpdate = true;
+    });
     this.padMat.map = this.padTex;
+    this.padMat.color.set(new THREE.Color(style.padColor).lerp(new THREE.Color('#ffffff'), 0.45));
     this.padMat.needsUpdate = true;
 
     this._updateLightingFromSun();
@@ -1119,6 +1142,14 @@ export class PondScene {
         this.pelletsGroup.remove(p.mesh);
         this.pellets.splice(i, 1);
       }
+    }
+
+    // Sun over the viewer's shoulder (Andrew, Dec 8 2026): the key light
+    // follows the camera azimuth, so shadows fall away from whoever is
+    // looking - any device, any view - instead of one fixed world angle.
+    if (this.camera && this.sunLight) {
+      const camAz = Math.atan2(this.camera.position.x, this.camera.position.z);
+      this.sunLight.position.set(Math.sin(camAz) * 9.2, 15, Math.cos(camAz) * 9.2);
     }
 
     const koiCallbacks = {
