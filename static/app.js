@@ -76,6 +76,10 @@ const canvas = document.getElementById('pond-canvas');
 const wakeBtn = document.getElementById('wake-btn');
 const wakeText = document.getElementById('wake-text');
 const menuBtn = document.getElementById('menu-btn');
+const musicBtn = document.getElementById('music-btn');
+const musicText = document.getElementById('music-text');
+const fullscreenBtn = document.getElementById('fullscreen-btn');
+const fullscreenExitBtn = document.getElementById('fullscreen-exit-btn');
 const menuBadge = document.getElementById('menu-badge');
 const drawer = document.getElementById('drawer');
 const drawerBackdrop = document.getElementById('drawer-backdrop');
@@ -220,13 +224,258 @@ pond.setOptions({
 pond.setViewMode(prefs.viewMode);
 document.body.dataset.viewMode = prefs.viewMode;
 
-// Responsive resize handling
-const resizeObserver = new ResizeObserver(() => {
-  pond.resize(window.innerWidth, window.innerHeight);
-});
+// Responsive resize handling (portrait, landscape, fullscreen transitions).
+// Fullscreen/orientation changes report stale sizes for a beat, so resize
+// now and again once the transition settles.
+let resizeRaf = null;
+function schedulePondResize() {
+  if (resizeRaf) cancelAnimationFrame(resizeRaf);
+  resizeRaf = requestAnimationFrame(() => {
+    resizeRaf = null;
+    pond.resize(window.innerWidth, window.innerHeight);
+  });
+  setTimeout(() => pond.resize(window.innerWidth, window.innerHeight), 300);
+}
+const resizeObserver = new ResizeObserver(schedulePondResize);
 resizeObserver.observe(document.body);
-window.addEventListener('resize', () => {
-  pond.resize(window.innerWidth, window.innerHeight);
+window.addEventListener('resize', schedulePondResize);
+window.addEventListener('orientationchange', schedulePondResize);
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', schedulePondResize);
+}
+
+// --- Fullscreen (Andrew, Dec 10, 2026) ---
+// True fullscreen where the browser allows it (hides tab/header chrome in
+// both orientations); iOS Safari on iPhone has no element fullscreen, so
+// there an immersive CSS mode fills the dynamic viewport and hides our own
+// header instead. Either way a persistent X sits upper-right to exit, and
+// the music button stays put upper-left.
+function nativeFullscreenElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+
+function isImmersive() {
+  return document.body.classList.contains('is-immersive');
+}
+
+function syncFullscreenUi() {
+  const active = Boolean(nativeFullscreenElement()) || isImmersive();
+  document.body.classList.toggle('is-fullscreen', active);
+  fullscreenExitBtn.hidden = !active;
+  fullscreenBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  fullscreenBtn.setAttribute(
+    'aria-label',
+    active ? 'Exit Full Screen' : 'Enter Full Screen'
+  );
+  schedulePondResize();
+}
+
+async function enterFullscreen() {
+  closeDrawer();
+  const root = document.documentElement;
+  const request =
+    root.requestFullscreen || root.webkitRequestFullscreen || null;
+  if (request) {
+    try {
+      const result = request.call(root);
+      if (result && typeof result.catch === 'function') await result;
+    } catch {
+      // Fall through to immersive mode below.
+    }
+    if (nativeFullscreenElement()) {
+      syncFullscreenUi();
+      return;
+    }
+  }
+  document.body.classList.add('is-immersive');
+  syncFullscreenUi();
+  // Nudge iOS Safari to collapse its chrome where it is willing.
+  window.scrollTo(0, 1);
+}
+
+async function exitFullscreen() {
+  if (nativeFullscreenElement()) {
+    const exit =
+      document.exitFullscreen || document.webkitExitFullscreen || null;
+    if (exit) {
+      try {
+        const result = exit.call(document);
+        if (result && typeof result.catch === 'function') await result;
+      } catch {
+        // fullscreenchange (or the sync below) settles the UI either way.
+      }
+    }
+  }
+  document.body.classList.remove('is-immersive');
+  syncFullscreenUi();
+}
+
+fullscreenBtn.addEventListener('click', () => {
+  if (nativeFullscreenElement() || isImmersive()) exitFullscreen();
+  else enterFullscreen();
+});
+fullscreenExitBtn.addEventListener('click', exitFullscreen);
+document.addEventListener('fullscreenchange', syncFullscreenUi);
+document.addEventListener('webkitfullscreenchange', syncFullscreenUi);
+document.addEventListener('keydown', (e) => {
+  // Native fullscreen exits on Esc by itself; immersive needs a hand.
+  if (e.key === 'Escape' && isImmersive() && !nativeFullscreenElement()) {
+    exitFullscreen();
+  }
+});
+syncFullscreenUi();
+
+// --- Background Music (Andrew, Dec 10, 2026; slideshow model) ---
+// One press starts the slideshow's gentle-piano stash, served in place by
+// /music/ + /api/music/playlist. Shuffled loop, 4s crossfades, and no
+// stop/pause/skip controls after starting -- the button stays at the top
+// (fullscreen included) as a quiet "Playing" indicator. If the stash is
+// unreachable the button re-arms so a retry is possible instead of silence.
+const MUSIC_FADE_SEC = 4;
+const MUSIC_TARGET_VOL = 0.85;
+let musicStarted = false;
+let musicTracks = [];
+let musicQueue = [];
+let musicLastTrack = null;
+const musicDecks = [new Audio(), new Audio()];
+let musicActive = 0;
+let musicCrossfading = false;
+let musicErrorStreak = 0;
+musicDecks.forEach((d) => {
+  d.preload = 'auto';
+});
+
+function musicShuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function musicBuildQueue() {
+  musicQueue = musicShuffle(musicTracks.slice());
+  if (musicQueue.length > 1 && musicQueue[0] === musicLastTrack) {
+    [musicQueue[0], musicQueue[1]] = [musicQueue[1], musicQueue[0]];
+  }
+}
+
+function musicRamp(deck, toVol, seconds, done) {
+  const steps = Math.max(1, Math.round(seconds * 10));
+  const fromVol = deck.volume;
+  const delta = (toVol - fromVol) / steps;
+  let n = 0;
+  const t = setInterval(() => {
+    n++;
+    deck.volume = Math.min(1, Math.max(0, fromVol + delta * n));
+    if (n >= steps) {
+      clearInterval(t);
+      deck.volume = toVol;
+      if (done) done();
+    }
+  }, 100);
+}
+
+function musicPlayFromQueue(fadeInSec) {
+  if (!musicQueue.length) musicBuildQueue();
+  if (!musicQueue.length) return;
+  const track = musicQueue.shift();
+  musicLastTrack = track;
+  const deck = musicDecks[musicActive];
+  deck.src = '/music/' + encodeURIComponent(track);
+  deck.volume = 0;
+  const p = deck.play();
+  if (p && typeof p.catch === 'function') {
+    p.catch(() => musicHandleError(deck));
+  }
+  musicRamp(deck, MUSIC_TARGET_VOL, fadeInSec, null);
+}
+
+function musicBeginCrossfade() {
+  if (musicCrossfading || musicTracks.length < 1) return;
+  musicCrossfading = true;
+  const oldDeck = musicDecks[musicActive];
+  musicActive = 1 - musicActive;
+  musicPlayFromQueue(MUSIC_FADE_SEC);
+  musicRamp(oldDeck, 0, MUSIC_FADE_SEC, () => {
+    oldDeck.pause();
+    oldDeck.removeAttribute('src');
+    oldDeck.load();
+    musicCrossfading = false;
+  });
+}
+
+function musicResetButton() {
+  musicStarted = false;
+  musicBtn.disabled = false;
+  musicBtn.dataset.active = 'false';
+  musicBtn.setAttribute('aria-pressed', 'false');
+  musicBtn.setAttribute('aria-label', 'Start Music');
+  musicBtn.title = 'Start Music';
+  musicText.textContent = 'Music';
+}
+
+function musicHandleError(deck) {
+  if (!musicStarted) return;
+  if (deck !== musicDecks[musicActive]) return;
+  musicErrorStreak++;
+  if (musicErrorStreak > musicTracks.length + 1) {
+    musicResetButton(); // stash unreachable: re-arm rather than sit silent
+    return;
+  }
+  setTimeout(() => {
+    if (musicStarted) musicPlayFromQueue(1.5);
+  }, 400);
+}
+
+musicDecks.forEach((deck) => {
+  deck.addEventListener('error', () => musicHandleError(deck), true);
+  deck.addEventListener('playing', () => {
+    musicErrorStreak = 0;
+  });
+  deck.addEventListener('ended', () => {
+    if (deck === musicDecks[musicActive] && !musicCrossfading && musicStarted) {
+      musicActive = 1 - musicActive;
+      musicPlayFromQueue(1.5);
+    }
+  });
+});
+
+// Start the next track MUSIC_FADE_SEC before the current one ends.
+setInterval(() => {
+  if (!musicStarted || musicCrossfading) return;
+  const deck = musicDecks[musicActive];
+  if (!deck.duration || deck.paused) return;
+  const remaining = deck.duration - deck.currentTime;
+  if (remaining <= MUSIC_FADE_SEC + 0.05 && remaining > 0) {
+    musicBeginCrossfade();
+  }
+}, 250);
+
+musicBtn.addEventListener('click', async () => {
+  if (musicStarted) return;
+  musicStarted = true;
+  musicBtn.disabled = true;
+  musicBtn.dataset.active = 'true';
+  musicBtn.setAttribute('aria-pressed', 'true');
+  musicBtn.setAttribute('aria-label', 'Music Playing');
+  musicBtn.title = 'Music Playing';
+  musicText.textContent = 'Playing';
+  try {
+    const res = await fetch('/api/music/playlist');
+    if (!res.ok) throw new Error(`playlist ${res.status}`);
+    const data = await res.json();
+    musicTracks = data.tracks || [];
+  } catch {
+    musicResetButton();
+    return;
+  }
+  if (!musicTracks.length) {
+    musicResetButton();
+    return;
+  }
+  musicBuildQueue();
+  musicPlayFromQueue(2);
 });
 
 // --- Solar / Day-Night Lighting ---

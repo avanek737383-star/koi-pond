@@ -32,6 +32,7 @@ body {
   padding: 0;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
   overflow-x: clip;
   background: #0c273b;
@@ -508,6 +509,94 @@ input[type='range'] {
   border-radius: 10px;
 }
 
+/* Fullscreen + persistent music (Andrew, Dec 10, 2026) */
+.icon-pill {
+  justify-content: center;
+  width: 38px;
+  padding: 0;
+  font-size: 16px;
+}
+
+#music-btn[data-active='true'] {
+  background: rgba(76, 212, 192, 0.26);
+  border-color: rgba(114, 240, 220, 0.72);
+  cursor: default;
+  animation: musicPulse 2.4s ease-in-out infinite;
+}
+
+@keyframes musicPulse {
+  0%, 100% { box-shadow: var(--hud-shadow); }
+  50% { box-shadow: 0 0 0 5px rgba(76, 212, 192, 0.18), var(--hud-shadow); }
+}
+
+.fullscreen-exit {
+  display: none;
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--hud-border);
+  background: var(--hud-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: var(--hud-shadow);
+  color: var(--hud-text);
+  font-size: 26px;
+  line-height: 1;
+  cursor: pointer;
+  z-index: 60;
+  touch-action: manipulation;
+}
+
+.fullscreen-exit:active {
+  transform: scale(0.94);
+}
+
+/* Native fullscreen and the iOS-Safari immersive fallback share this look:
+   pond edge to edge, header chrome gone, music top-left, X top-right. */
+body.is-fullscreen,
+body.is-immersive {
+  position: fixed;
+  inset: 0;
+  width: 100dvw;
+  height: 100dvh;
+  overscroll-behavior: none;
+}
+
+body.is-fullscreen #pond-canvas,
+body.is-immersive #pond-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100dvw;
+  height: 100dvh;
+}
+
+body.is-fullscreen .hud-right,
+body.is-immersive .hud-right,
+body.is-fullscreen #wake-btn,
+body.is-immersive #wake-btn,
+body.is-fullscreen .hint-toast,
+body.is-immersive .hint-toast {
+  display: none;
+}
+
+body.is-fullscreen .fullscreen-exit,
+body.is-immersive .fullscreen-exit {
+  display: inline-flex;
+}
+
+:fullscreen {
+  background: #0c273b;
+}
+
+:-webkit-full-screen {
+  background: #0c273b;
+}
+
 @media (max-width: 520px) {
   .pill-btn {
     padding: 0 10px;
@@ -518,5 +607,13 @@ input[type='range'] {
     padding: 0 8px;
     font-size: 11px;
     height: 26px;
+  }
+  #music-text {
+    display: none;
+  }
+  #music-btn {
+    width: 38px;
+    justify-content: center;
+    padding: 0;
   }
 }

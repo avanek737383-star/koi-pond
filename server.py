@@ -22,6 +22,15 @@ from urllib.parse import parse_qs, unquote, urlparse
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 DEFAULT_DB_PATH = BASE_DIR / "koi_pond.db"
+# Reuse the slideshow's gentle-piano stash in place (one canonical home,
+# no 94 MB copy). Override with KOI_POND_MUSIC_DIR if it ever moves.
+MUSIC_DIR = Path(
+    os.environ.get(
+        "KOI_POND_MUSIC_DIR",
+        str(BASE_DIR.parent / "slideshow-party" / "music"),
+    )
+)
+MUSIC_EXTENSIONS = {".mp3", ".m4a", ".ogg", ".wav"}
 
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("application/manifest+json", ".webmanifest")
@@ -282,10 +291,12 @@ class KoiPondServer(ThreadingHTTPServer):
         store: PondStore,
         broker: EventBroker,
         static_dir: Path = STATIC_DIR,
+        music_dir: Path = MUSIC_DIR,
     ) -> None:
         self.store = store
         self.broker = broker
         self.static_dir = static_dir.resolve()
+        self.music_dir = music_dir
         super().__init__(server_address, KoiPondHandler)
 
 
@@ -353,6 +364,74 @@ class KoiPondHandler(BaseHTTPRequestHandler):
         if not head_only:
             self.wfile.write(data)
 
+    def _music_tracks(self) -> list[str]:
+        if not self.server.music_dir.is_dir():
+            return []
+        return sorted(
+            f.name
+            for f in self.server.music_dir.iterdir()
+            if f.is_file() and f.suffix.lower() in MUSIC_EXTENSIONS
+        )
+
+    def _serve_music(self, rel_path: str, head_only: bool = False) -> None:
+        # Basename only: the stash is flat, and this keeps traversal out.
+        name = Path(unquote(rel_path)).name
+        if Path(name).suffix.lower() not in MUSIC_EXTENSIONS:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+            return
+        target = self.server.music_dir / name
+        if not target.is_file():
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+            return
+
+        size = target.stat().st_size
+        ctype, _ = mimetypes.guess_type(str(target))
+        start, end = 0, size - 1
+        status = HTTPStatus.OK
+        range_header = self.headers.get("Range", "")
+        if range_header.startswith("bytes="):
+            try:
+                first, _, last = range_header[len("bytes="):].partition("-")
+                if first:
+                    start = int(first)
+                    end = int(last) if last else size - 1
+                elif last:  # suffix range: last N bytes
+                    start = max(0, size - int(last))
+                end = min(end, size - 1)
+                if start > end or start >= size:
+                    raise ValueError
+                status = HTTPStatus.PARTIAL_CONTENT
+            except ValueError:
+                self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+
+        length = end - start + 1
+        self.send_response(status)
+        self.send_header("Content-Type", ctype or "audio/mpeg")
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        if status == HTTPStatus.PARTIAL_CONTENT:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Cache-Control", "public, max-age=86400")
+        self.end_headers()
+        if head_only:
+            return
+        with target.open("rb") as fh:
+            fh.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = fh.read(min(65536, remaining))
+                if not chunk:
+                    break
+                try:
+                    self.wfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    return
+                remaining -= len(chunk)
+
     def _handle_sse(self) -> None:
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -386,6 +465,8 @@ class KoiPondHandler(BaseHTTPRequestHandler):
             self._serve_static("index.html", head_only=True)
         elif parsed.path.startswith("/static/"):
             self._serve_static(parsed.path[len("/static/"):], head_only=True)
+        elif parsed.path.startswith("/music/"):
+            self._serve_music(parsed.path[len("/music/"):], head_only=True)
         else:
             self.send_response(HTTPStatus.NOT_FOUND)
             self.send_header("Content-Length", "0")
@@ -419,6 +500,15 @@ class KoiPondHandler(BaseHTTPRequestHandler):
             stats = self.server.store.get_stats(tz_offset_min=tz_offset, limit=limit)
             stats["connected_clients"] = self.server.broker.client_count()
             self._send_json(HTTPStatus.OK, stats)
+            return
+
+        if path == "/api/music/playlist":
+            tracks = self._music_tracks()
+            self._send_json(HTTPStatus.OK, {"tracks": tracks, "count": len(tracks)})
+            return
+
+        if path.startswith("/music/"):
+            self._serve_music(path[len("/music/"):])
             return
 
         if path == "/api/events":

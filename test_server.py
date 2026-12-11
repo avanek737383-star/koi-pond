@@ -5,6 +5,7 @@ import json
 import tempfile
 import threading
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -17,7 +18,13 @@ class TestKoiPondBackend(unittest.TestCase):
         self.db_path = Path(self.tmpdir.name) / "test.db"
         self.store = PondStore(self.db_path)
         self.broker = EventBroker()
-        self.server = KoiPondServer(("127.0.0.1", 0), self.store, self.broker)
+        self.music_dir = Path(self.tmpdir.name) / "music"
+        self.music_dir.mkdir()
+        (self.music_dir / "gentle.mp3").write_bytes(b"0123456789" * 10)
+        (self.music_dir / "notes.txt").write_text("not music")
+        self.server = KoiPondServer(
+            ("127.0.0.1", 0), self.store, self.broker, music_dir=self.music_dir
+        )
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -93,6 +100,29 @@ class TestKoiPondBackend(unittest.TestCase):
         _, stats_after = self._req("/api/stats")
         self.assertEqual(stats_after["total_feedings"], 0)
         self.assertEqual(stats_after["total_baits"], 0)
+
+
+    def test_music_playlist_and_range(self) -> None:
+        status, playlist = self._req("/api/music/playlist")
+        self.assertEqual(status, 200)
+        self.assertEqual(playlist, {"tracks": ["gentle.mp3"], "count": 1})
+
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/music/gentle.mp3",
+            headers={"Range": "bytes=10-19"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 206)
+            self.assertEqual(resp.headers["Content-Range"], "bytes 10-19/100")
+            self.assertEqual(resp.read(), b"0123456789")
+
+        # Traversal / non-audio names never leave the stash.
+        for bad in ("/music/notes.txt", "/music/..%2Ftest.db"):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(
+                    f"http://127.0.0.1:{self.port}{bad}", timeout=5
+                )
+            self.assertEqual(ctx.exception.code, 404)
 
 
 if __name__ == "__main__":
