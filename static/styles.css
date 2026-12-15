@@ -50,20 +50,11 @@ body {
   cursor: pointer;
 }
 
-body[data-view-mode='3d'] #pond-canvas {
-  cursor: grab;
-  cursor: -webkit-grab;
-}
-
-body[data-view-mode='3d'] #pond-canvas.dragging {
-  cursor: grabbing;
-  cursor: -webkit-grabbing;
-}
 
 /* Floating top HUD */
 .hud-bar {
   position: fixed;
-  top: max(12px, env(safe-area-inset-top));
+  top: calc(env(safe-area-inset-top) + 10px);
   left: max(12px, env(safe-area-inset-left));
   right: max(12px, env(safe-area-inset-right));
   display: flex;
@@ -87,8 +78,37 @@ body[data-view-mode='3d'] #pond-canvas.dragging {
   margin-left: auto;
 }
 
-.pill-btn,
-.segmented-pill {
+/* Inside the Service Launcher, Music + Options share the launcher's
+   52px Awake/X row instead of sliding underneath it. */
+html.embedded .hud-bar {
+  right: calc(env(safe-area-inset-right) + 222px);
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+}
+html.embedded .hud-right {
+  margin-left: 0;
+}
+html.embedded #music-btn {
+  width: 44px;
+  justify-content: center;
+  padding: 0;
+}
+html.embedded #music-text {
+  display: none;
+}
+html.embedded .hud-bar {
+  gap: 6px;
+}
+html.embedded #menu-btn {
+  padding: 0 7px;
+  gap: 4px;
+}
+html.embedded #menu-badge {
+  min-width: 17px;
+  padding: 0 4px;
+}
+
+.pill-btn {
   background: var(--hud-bg);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -102,7 +122,7 @@ body[data-view-mode='3d'] #pond-canvas.dragging {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 36px;
+  height: 52px;
   padding: 0 13px;
   font-size: 13px;
   font-weight: 600;
@@ -140,11 +160,6 @@ body[data-view-mode='3d'] #pond-canvas.dragging {
   font-weight: 700;
 }
 
-.segmented-pill {
-  display: inline-flex;
-  padding: 3px;
-  gap: 2px;
-}
 
 .seg-btn {
   border: none;
@@ -166,32 +181,6 @@ body[data-view-mode='3d'] #pond-canvas.dragging {
   opacity: 1;
 }
 
-/* Subtle bottom startup hint */
-.hint-toast {
-  position: fixed;
-  bottom: max(18px, env(safe-area-inset-bottom));
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: calc(100vw - 24px);
-  padding: 8px 15px;
-  border-radius: 999px;
-  background: rgba(8, 22, 28, 0.6);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  color: #eef7f9;
-  font-size: 12px;
-  font-weight: 500;
-  text-align: center;
-  pointer-events: none;
-  z-index: 9;
-  transition: opacity 0.8s ease, transform 0.8s ease;
-}
-
-.hint-toast.fade-out {
-  opacity: 0;
-  transform: translate(-50%, 8px);
-}
 
 /* Pop-out Drawer */
 .drawer-backdrop {
@@ -513,7 +502,7 @@ input[type='range'] {
   .pill-btn {
     padding: 0 10px;
     font-size: 12px;
-    height: 34px;
+    height: 52px;
   }
   .seg-btn {
     padding: 0 8px;
@@ -524,7 +513,7 @@ input[type='range'] {
     display: none;
   }
   #music-btn {
-    width: 38px;
+    width: 52px;
     justify-content: center;
     padding: 0;
   }

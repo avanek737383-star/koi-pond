@@ -12,10 +12,11 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
   <link rel="apple-touch-icon" href="/static/icon.svg" />
+  <script>if (window.self !== window.top) document.documentElement.classList.add('embedded');</script>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body data-theme="light" data-view-mode="top">
-  <canvas id="pond-canvas" aria-label="Interactive 3D Koi Pond"></canvas>
+  <canvas id="pond-canvas" aria-label="Interactive Koi Pond"></canvas>
 
   <header class="hud-bar">
     <div class="hud-group">
@@ -26,11 +27,6 @@
     </div>
 
     <div class="hud-group hud-right">
-      <div class="segmented-pill" role="group" aria-label="Camera View">
-        <button type="button" class="seg-btn active" data-view="top">Top</button>
-        <button type="button" class="seg-btn" data-view="side">Side</button>
-        <button type="button" class="seg-btn" data-view="3d">3D</button>
-      </div>
 
       <button id="menu-btn" type="button" class="pill-btn" aria-label="Open Pond Options and Feeding Log">
         <svg class="menu-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
@@ -47,9 +43,6 @@
     </div>
   </header>
 
-  <div id="hint-toast" class="hint-toast">
-    Double-tap to feed · Tap a koi to startle · &#9834; for music
-  </div>
 
   <div id="drawer-backdrop" class="drawer-backdrop"></div>
   <aside id="drawer" class="drawer" aria-hidden="true" aria-label="Pond Controls and Feeding Log">

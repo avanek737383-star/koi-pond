@@ -80,10 +80,8 @@ const menuBadge = document.getElementById('menu-badge');
 const drawer = document.getElementById('drawer');
 const drawerBackdrop = document.getElementById('drawer-backdrop');
 const closeDrawerBtn = document.getElementById('close-drawer-btn');
-const viewButtons = Array.from(document.querySelectorAll('[data-view]'));
 const lightButtons = Array.from(document.querySelectorAll('[data-light]'));
 const styleGrid = document.getElementById('style-grid');
-const hintToast = document.getElementById('hint-toast');
 
 // Stats DOM
 const statTotalBaits = document.getElementById('stat-total-baits');
@@ -111,6 +109,8 @@ const toggleShimmer = document.getElementById('toggle-shimmer');
 const toggleAmbient = document.getElementById('toggle-ambient');
 
 const prefs = loadPrefs();
+// Top view only (Andrew, Dec 14, 2026): override any saved Side/3D choice.
+prefs.viewMode = 'top';
 const clientId = getClientId();
 const deviceLabel = detectDeviceLabel();
 const seenFeedIds = new Set();
@@ -638,22 +638,6 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && drawer.classList.contains('open')) closeDrawer();
 });
 
-// View Mode buttons
-function syncViewButtons() {
-  for (const btn of viewButtons) {
-    btn.classList.toggle('active', btn.dataset.view === prefs.viewMode);
-  }
-  document.body.dataset.viewMode = prefs.viewMode;
-}
-for (const btn of viewButtons) {
-  btn.addEventListener('click', () => {
-    prefs.viewMode = btn.dataset.view;
-    savePrefs(prefs);
-    syncViewButtons();
-    pond.setViewMode(prefs.viewMode);
-  });
-}
-syncViewButtons();
 
 // Lighting mode buttons
 function syncLightButtons() {
@@ -749,10 +733,6 @@ clearStatsBtn.addEventListener('click', async () => {
   fetchStats();
 });
 
-// Subtle startup gesture hint fade-out
-setTimeout(() => {
-  hintToast.classList.add('fade-out');
-}, 6500);
 
 function animate() {
   requestAnimationFrame(animate);
