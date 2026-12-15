@@ -73,13 +73,9 @@ function formatClockTime(epochSec) {
 
 // DOM Elements
 const canvas = document.getElementById('pond-canvas');
-const wakeBtn = document.getElementById('wake-btn');
-const wakeText = document.getElementById('wake-text');
 const menuBtn = document.getElementById('menu-btn');
 const musicBtn = document.getElementById('music-btn');
 const musicText = document.getElementById('music-text');
-const fullscreenBtn = document.getElementById('fullscreen-btn');
-const fullscreenExitBtn = document.getElementById('fullscreen-exit-btn');
 const menuBadge = document.getElementById('menu-badge');
 const drawer = document.getElementById('drawer');
 const drawerBackdrop = document.getElementById('drawer-backdrop');
@@ -119,73 +115,7 @@ const clientId = getClientId();
 const deviceLabel = detectDeviceLabel();
 const seenFeedIds = new Set();
 
-// --- Wake Lock Manager (OFF by default) ---
-let wakeDesired = false;
-let wakeSentinel = null;
-
-function renderWakeUi(statusOverride = null) {
-  if (statusOverride) {
-    wakeBtn.dataset.active = 'false';
-    wakeText.textContent = statusOverride;
-    return;
-  }
-  const active = Boolean(wakeSentinel && !wakeSentinel.released);
-  wakeBtn.dataset.active = active ? 'true' : 'false';
-  wakeBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-  wakeText.textContent = active ? 'Wake ON' : 'Wake OFF';
-}
-
-async function acquireWakeLock() {
-  if (!('wakeLock' in navigator)) {
-    wakeDesired = false;
-    renderWakeUi('Wake N/A');
-    return;
-  }
-  try {
-    wakeSentinel = await navigator.wakeLock.request('screen');
-    wakeSentinel.addEventListener('release', () => {
-      wakeSentinel = null;
-      renderWakeUi();
-    });
-    renderWakeUi();
-  } catch {
-    wakeSentinel = null;
-    renderWakeUi();
-  }
-}
-
-async function releaseWakeLock() {
-  if (wakeSentinel) {
-    try {
-      await wakeSentinel.release();
-    } catch {
-      // ignore
-    }
-    wakeSentinel = null;
-  }
-  renderWakeUi();
-}
-
-wakeBtn.addEventListener('click', async () => {
-  if (!('wakeLock' in navigator)) {
-    renderWakeUi('Wake N/A');
-    return;
-  }
-  wakeDesired = !wakeDesired;
-  if (wakeDesired) {
-    await acquireWakeLock();
-  } else {
-    await releaseWakeLock();
-  }
-});
-
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && wakeDesired && !wakeSentinel) {
-    acquireWakeLock();
-  }
-});
-
-renderWakeUi();
+// Screen-awake is handled by the Service Launcher master toggle.
 
 // --- Pond Scene Initialization ---
 const pond = new PondScene(canvas, {
@@ -224,8 +154,8 @@ pond.setOptions({
 pond.setViewMode(prefs.viewMode);
 document.body.dataset.viewMode = prefs.viewMode;
 
-// Responsive resize handling (portrait, landscape, fullscreen transitions).
-// Fullscreen/orientation changes report stale sizes for a beat, so resize
+// Responsive resize handling (portrait and landscape transitions).
+// Orientation changes report stale sizes for a beat, so resize
 // now and again once the transition settles.
 let resizeRaf = null;
 function schedulePondResize() {
@@ -243,93 +173,13 @@ window.addEventListener('orientationchange', schedulePondResize);
 if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', schedulePondResize);
 }
-
-// --- Fullscreen (Andrew, Dec 10, 2026) ---
-// True fullscreen where the browser allows it (hides tab/header chrome in
-// both orientations); iOS Safari on iPhone has no element fullscreen, so
-// there an immersive CSS mode fills the dynamic viewport and hides our own
-// header instead. Either way a persistent X sits upper-right to exit, and
-// the music button stays put upper-left.
-function nativeFullscreenElement() {
-  return document.fullscreenElement || document.webkitFullscreenElement || null;
-}
-
-function isImmersive() {
-  return document.body.classList.contains('is-immersive');
-}
-
-function syncFullscreenUi() {
-  const active = Boolean(nativeFullscreenElement()) || isImmersive();
-  document.body.classList.toggle('is-fullscreen', active);
-  fullscreenExitBtn.hidden = !active;
-  fullscreenBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-  fullscreenBtn.setAttribute(
-    'aria-label',
-    active ? 'Exit Full Screen' : 'Enter Full Screen'
-  );
-  schedulePondResize();
-}
-
-async function enterFullscreen() {
-  closeDrawer();
-  const root = document.documentElement;
-  const request =
-    root.requestFullscreen || root.webkitRequestFullscreen || null;
-  if (request) {
-    try {
-      const result = request.call(root);
-      if (result && typeof result.catch === 'function') await result;
-    } catch {
-      // Fall through to immersive mode below.
-    }
-    if (nativeFullscreenElement()) {
-      syncFullscreenUi();
-      return;
-    }
-  }
-  document.body.classList.add('is-immersive');
-  syncFullscreenUi();
-  // Nudge iOS Safari to collapse its chrome where it is willing.
-  window.scrollTo(0, 1);
-}
-
-async function exitFullscreen() {
-  if (nativeFullscreenElement()) {
-    const exit =
-      document.exitFullscreen || document.webkitExitFullscreen || null;
-    if (exit) {
-      try {
-        const result = exit.call(document);
-        if (result && typeof result.catch === 'function') await result;
-      } catch {
-        // fullscreenchange (or the sync below) settles the UI either way.
-      }
-    }
-  }
-  document.body.classList.remove('is-immersive');
-  syncFullscreenUi();
-}
-
-fullscreenBtn.addEventListener('click', () => {
-  if (nativeFullscreenElement() || isImmersive()) exitFullscreen();
-  else enterFullscreen();
-});
-fullscreenExitBtn.addEventListener('click', exitFullscreen);
-document.addEventListener('fullscreenchange', syncFullscreenUi);
-document.addEventListener('webkitfullscreenchange', syncFullscreenUi);
-document.addEventListener('keydown', (e) => {
-  // Native fullscreen exits on Esc by itself; immersive needs a hand.
-  if (e.key === 'Escape' && isImmersive() && !nativeFullscreenElement()) {
-    exitFullscreen();
-  }
-});
-syncFullscreenUi();
+schedulePondResize();
 
 // --- Background Music (Andrew, Dec 10, 2026; slideshow model) ---
 // One press starts the slideshow's gentle-piano stash, served in place by
 // /music/ + /api/music/playlist. Shuffled loop, 4s crossfades, and no
 // stop/pause/skip controls after starting -- the button stays at the top
-// (fullscreen included) as a quiet "Playing" indicator. If the stash is
+// as a quiet "Playing" indicator. If the stash is
 // unreachable the button re-arms so a retry is possible instead of silence.
 const MUSIC_FADE_SEC = 4;
 const MUSIC_TARGET_VOL = 0.85;

@@ -19,10 +19,6 @@
 
   <header class="hud-bar">
     <div class="hud-group">
-      <button id="wake-btn" type="button" class="pill-btn" data-active="false" aria-pressed="false" title="Keep Screen Awake">
-        <span class="wake-dot" aria-hidden="true"></span>
-        <span id="wake-text">Wake OFF</span>
-      </button>
       <button id="music-btn" type="button" class="pill-btn" data-active="false" aria-pressed="false" title="Start Music" aria-label="Start Music">
         <span aria-hidden="true">&#9834;</span>
         <span id="music-text">Music</span>
@@ -35,10 +31,6 @@
         <button type="button" class="seg-btn" data-view="side">Side</button>
         <button type="button" class="seg-btn" data-view="3d">3D</button>
       </div>
-
-      <button id="fullscreen-btn" type="button" class="pill-btn icon-pill" aria-pressed="false" title="Full Screen" aria-label="Enter Full Screen">
-        <span aria-hidden="true">&#9974;</span>
-      </button>
 
       <button id="menu-btn" type="button" class="pill-btn" aria-label="Open Pond Options and Feeding Log">
         <svg class="menu-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
@@ -55,10 +47,8 @@
     </div>
   </header>
 
-  <button id="fullscreen-exit-btn" type="button" class="fullscreen-exit" title="Exit Full Screen" aria-label="Exit Full Screen" hidden>&times;</button>
-
   <div id="hint-toast" class="hint-toast">
-    Double-tap to feed · Tap a koi to startle · &#9834; for music · &#9974; for full screen
+    Double-tap to feed · Tap a koi to startle · &#9834; for music
   </div>
 
   <div id="drawer-backdrop" class="drawer-backdrop"></div>
