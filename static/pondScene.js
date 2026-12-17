@@ -1473,12 +1473,15 @@ export class PondScene {
     this.bounds.halfD = Math.max(4.4, Math.min(10.5, baseHalfD));
     this.bounds.halfW = Math.max(3.1, Math.min(17.0, this.bounds.halfD * aspect));
 
-    // Orthographic frustum = pond bounds exactly: uniform scale across
-    // the whole screen, edges identical to center.
-    this.camera.left = -this.bounds.halfW;
-    this.camera.right = this.bounds.halfW;
-    this.camera.top = this.bounds.halfD;
-    this.camera.bottom = -this.bounds.halfD;
+    // Orthographic frustum covers pond bounds with screen aspect
+    // matched exactly (no anisotropic stretch in portrait, where
+    // bounds halfW clamps): uniform scale, edges identical to center.
+    const frustumHalfH = Math.max(this.bounds.halfD, this.bounds.halfW / aspect);
+    const frustumHalfW = frustumHalfH * aspect;
+    this.camera.left = -frustumHalfW;
+    this.camera.right = frustumHalfW;
+    this.camera.top = frustumHalfH;
+    this.camera.bottom = -frustumHalfH;
     this.camera.updateProjectionMatrix();
 
     if (!this.cameraLerp.active && this.viewMode !== '3d') {
@@ -1487,8 +1490,11 @@ export class PondScene {
   }
 
   _computeModeCamera(mode) {
-    const fovRad = THREE.MathUtils.degToRad(this.camera.fov);
-    const topCamH = this.bounds.halfD / Math.tan(fovRad * 0.5);
+    // Orthographic camera has no fov: frustum size (set in resize)
+    // determines framing, height only needs to clear the pond and stay
+    // inside near/far. Reading camera.fov here gave NaN height and a
+    // blank pond (v1.2.1 regression, Dec 17 2026).
+    const topCamH = 30;
 
     if (mode === 'top') {
       return {
@@ -1522,7 +1528,7 @@ export class PondScene {
   _applyViewAtmosphere(mode) {
     this.lightShaftsGroup.visible = mode === 'side';
     if (this.scene.fog) {
-      this.scene.fog.density = mode === 'side' ? 0.055 : 0.012;
+      this.scene.fog.density = mode === 'side' ? 0.055 : 0.006;
     }
   }
 

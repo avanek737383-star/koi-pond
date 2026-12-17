@@ -519,7 +519,8 @@ function renderStats(stats) {
   if (typeof stats.connected_clients === 'number') {
     statViewers.textContent = String(stats.connected_clients);
   }
-  menuBadge.textContent = String(stats.total_baits ?? 0);
+  menuBadge.textContent = String(stats.total_baits ?? 0); // total baits fed, not a loading %
+  menuBadge.setAttribute('aria-label', `${stats.total_baits ?? 0} total baits fed`);
 
   const recent = stats.recent || [];
   if (recent.length === 0) {
