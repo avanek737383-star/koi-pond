@@ -497,7 +497,13 @@ export class PondScene {
     this.callbacks = callbacks;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(40, 1, 0.2, 160);
+    // Orthographic straight top-down (Andrew, Dec 17 2026): same scale
+    // everywhere, no perspective warping toward the edges. Frustum is
+    // sized to the pond bounds in resize(); up = -Z so screen-up stays
+    // pond-north exactly as the old top view had it.
+    this.camera = new THREE.OrthographicCamera(-8.5, 8.5, 5.5, -5.5, 0.1, 120);
+    this.camera.up.set(0, 0, -1);
+    this.camera.position.set(0, 40, 0);
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -1460,15 +1466,20 @@ export class PondScene {
     this.renderer.setSize(w, h, false);
     this.refractionRT.setSize(Math.max(256, Math.round(w * dpr * 0.65)), Math.max(256, Math.round(h * dpr * 0.65)));
 
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
-
     // Scale pond size dynamically from screen resolution and aspect ratio (never a rigid fixed box)
     const aspect = w / h;
     const areaScale = Math.max(0.78, Math.min(1.38, Math.sqrt((w * h) / (1280 * 760))));
     const baseHalfD = (5.4 * areaScale) / Math.pow(Math.min(aspect, 1.0), 0.36);
     this.bounds.halfD = Math.max(4.4, Math.min(10.5, baseHalfD));
     this.bounds.halfW = Math.max(3.1, Math.min(17.0, this.bounds.halfD * aspect));
+
+    // Orthographic frustum = pond bounds exactly: uniform scale across
+    // the whole screen, edges identical to center.
+    this.camera.left = -this.bounds.halfW;
+    this.camera.right = this.bounds.halfW;
+    this.camera.top = this.bounds.halfD;
+    this.camera.bottom = -this.bounds.halfD;
+    this.camera.updateProjectionMatrix();
 
     if (!this.cameraLerp.active && this.viewMode !== '3d') {
       this._snapCameraToMode(this.viewMode);
