@@ -501,7 +501,7 @@ export class PondScene {
     // everywhere, no perspective warping toward the edges. Frustum is
     // sized to the pond bounds in resize(); up = -Z so screen-up stays
     // pond-north exactly as the old top view had it.
-    this.camera = new THREE.OrthographicCamera(-8.5, 8.5, 5.5, -5.5, 0.1, 120);
+    this.camera = new THREE.OrthographicCamera(-8.5, 8.5, 5.5, -5.5, 2, 60);
     this.camera.up.set(0, 0, -1);
     this.camera.position.set(0, 40, 0);
 
@@ -609,6 +609,7 @@ export class PondScene {
     // recording showed crawling shadow acne on its curved flank.
     this.sunLight.shadow.bias = -0.00035;
     this.sunLight.shadow.normalBias = 0.05;
+    if ('intensity' in this.sunLight.shadow) this.sunLight.shadow.intensity = 0.55;
     this.scene.add(this.sunLight);
 
     // Wide warm garden-pond lantern fill lights so night mode is rich and visible
@@ -912,6 +913,9 @@ export class PondScene {
       roughness: 0.52,
       metalness: 0.04,
       side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     this.padMat.color.set('#ffffff');
     const stemMat = new THREE.MeshStandardMaterial({
@@ -965,7 +969,8 @@ export class PondScene {
     for (let i = 0; i < padSpots.length; i++) {
       const [px, pz, rad, hasFlower] = padSpots[i];
       const padGroup = new THREE.Group();
-      padGroup.position.set(px, 0.028, pz);
+      padGroup.position.set(px, 0.034 + i * 0.0016, pz);
+      padGroup.userData.baseY = padGroup.position.y;
 
       const padMesh = new THREE.Mesh(createLilyPadGeometry(rad), padMats[i % padMats.length]);
       padMesh.rotation.y = rng() * Math.PI * 2;
@@ -1112,8 +1117,8 @@ export class PondScene {
       const scale = 0.17 + rng() * 0.3;
       const rot = rng() * Math.PI * 2;
       const phase = rng() * Math.PI * 2;
-      this.clusterPadItems.push({ x, z, scale, rot, phase });
-      dummy.position.set(x, 0.026, z);
+      this.clusterPadItems.push({ x, z, scale, rot, phase, y: 0.024 + (i % 24) * 0.0009 });
+      dummy.position.set(x, 0.024 + (i % 24) * 0.0009, z);
       dummy.rotation.set(0, rot, 0);
       dummy.scale.setScalar(scale);
       dummy.updateMatrix();
@@ -1721,7 +1726,7 @@ export class PondScene {
       for (let i = 0; i < this.lilyPads.length; i++) {
         const pad = this.lilyPads[i];
         const ph = pad.userData.phase;
-        pad.position.y = 0.028 + Math.sin(this.elapsed * 1.4 + ph) * 0.008;
+        pad.position.y = (pad.userData.baseY || 0.034) + Math.sin(this.elapsed * 1.4 + ph) * 0.004;
         pad.rotation.z = Math.sin(this.elapsed * 1.1 + ph) * 0.025;
       }
       if (this.clusterPadsMesh && this.clusterPadItems) {
@@ -1730,7 +1735,7 @@ export class PondScene {
           const it = this.clusterPadItems[i];
           dummy.position.set(
             it.x,
-            0.026 + Math.sin(this.elapsed * 1.35 + it.phase) * 0.007,
+            (it.y || 0.024) + Math.sin(this.elapsed * 1.35 + it.phase) * 0.003,
             it.z
           );
           dummy.rotation.set(
@@ -1789,11 +1794,21 @@ export class PondScene {
     const aboveWater = this.camera.position.y > 0.08;
     this.waterUniforms.uUseRefraction.value = aboveWater ? 1.0 : 0.0;
     if (aboveWater) {
+      // Above-water vegetation must NOT be in the refraction target:
+      // the water shader samples it with a wobble offset, so pads/reeds
+      // appeared twice - a shifted ghost under the real pad - which
+      // read as pads redrawing/flickering (Andrew, Dec 17 2026).
+      const leavesWas = this.leavesGroup.visible;
+      const reedsWas = this.reedsGroup.visible;
       this.waterMesh.visible = false;
+      this.leavesGroup.visible = false;
+      this.reedsGroup.visible = false;
       this.renderer.setRenderTarget(this.refractionRT);
       this.renderer.render(this.scene, this.camera);
       this.renderer.setRenderTarget(null);
       this.waterMesh.visible = true;
+      this.leavesGroup.visible = leavesWas;
+      this.reedsGroup.visible = reedsWas;
     }
 
     this.renderer.render(this.scene, this.camera);
