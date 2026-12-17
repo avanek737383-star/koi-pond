@@ -408,6 +408,71 @@ function buildLotusFlower() {
   return flower;
 }
 
+
+// Vegetation boost (Andrew, Dec 16 2026): "koi pond needs lots more
+// vegetation like a LOT" - the bed read as bare gravel with pads
+// sprinkled on it. Everything below is instanced (one draw call per
+// layer) so lush does not cost frame rate.
+function createBladeGeometry() {
+  // Tapered, gently bent grass blade, base at origin, tip at +1.
+  // Vertex colors run dark at the root to bright at the tip.
+  const geom = new THREE.PlaneGeometry(0.09, 1, 1, 5);
+  geom.translate(0, 0.5, 0);
+  const pos = geom.attributes.position;
+  const colors = [];
+  const base = new THREE.Color('#1d4a26');
+  const tip = new THREE.Color('#5da653');
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    pos.setX(i, pos.getX(i) * (1 - y * 0.88));
+    pos.setZ(i, y * y * 0.2);
+    const c = base.clone().lerp(tip, y);
+    colors.push(c.r, c.g, c.b);
+  }
+  geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geom.computeVertexNormals();
+  return geom;
+}
+
+function createSoftDiscTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  g.addColorStop(0, 'rgba(255,255,255,0.85)');
+  g.addColorStop(0.65, 'rgba(255,255,255,0.45)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(canvas);
+}
+
+// Blade material with a cheap vertex-shader sway: tips move, roots
+// stay planted, phase comes from each instance's world position.
+function createSwayMaterial(amp) {
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.75,
+    side: THREE.DoubleSide,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSwayTime = { value: 0 };
+    shader.vertexShader = 'uniform float uSwayTime;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+       #ifdef USE_INSTANCING
+         float swayPhase = instanceMatrix[3][0] * 1.7 + instanceMatrix[3][2] * 2.3;
+         float swayAmt = position.y * position.y * ${amp.toFixed(3)};
+         transformed.x += sin(uSwayTime * 1.25 + swayPhase) * swayAmt;
+         transformed.z += cos(uSwayTime * 0.95 + swayPhase * 1.3) * swayAmt * 0.7;
+       #endif`
+    );
+    mat.userData.shader = shader;
+  };
+  return mat;
+}
+
 function createSmoothRiverRockGeometry(seedOffset) {
   const geom = new THREE.IcosahedronGeometry(1, 2);
   const pos = geom.attributes.position;
@@ -862,14 +927,14 @@ export class PondScene {
       [4.5, 2.4, 0.78, true],
       [5.4, 1.6, 0.54, false],
       [3.7, 3.2, 0.44, false],
-      [-4.1, 2.8, 0.64, false],
+      [-4.1, 2.8, 0.64, true],
       [4.8, -2.8, 0.7, true],
       [5.8, -2.1, 0.46, false],
-      [0.6, -3.9, 0.58, false],
-      [-1.4, 3.7, 0.5, false],
+      [0.6, -3.9, 0.58, true],
+      [-1.4, 3.7, 0.5, true],
       [1.9, 3.9, 0.62, false],
       [-2.6, -3.8, 0.55, false],
-      [6.1, 0.4, 0.5, false],
+      [6.1, 0.4, 0.5, true],
       [-6.2, 0.6, 0.57, false],
       [2.8, -3.5, 0.47, false],
       [-0.8, -4.4, 0.44, false],
@@ -933,16 +998,20 @@ export class PondScene {
     // and bamboo ring the pond instead of sprinkling the corners.
     // Stalk count 36 -> 71.
     const reedClusters = [
-      [-6.5, -3.7, 9],
-      [6.7, -3.6, 8],
-      [-6.3, 3.8, 8],
-      [6.5, 3.7, 9],
-      [-7.0, 0.2, 7],
-      [7.1, -0.3, 7],
-      [-2.5, -4.6, 6],
-      [2.8, -4.7, 6],
-      [-2.8, 4.7, 6],
-      [3.1, 4.6, 5],
+      [-6.5, -3.7, 15],
+      [6.7, -3.6, 13],
+      [-6.3, 3.8, 13],
+      [6.5, 3.7, 15],
+      [-7.0, 0.2, 11],
+      [7.1, -0.3, 11],
+      [-2.5, -4.6, 10],
+      [2.8, -4.7, 10],
+      [-2.8, 4.7, 10],
+      [3.1, 4.6, 9],
+      [-4.8, -4.8, 8],
+      [5.0, 4.8, 8],
+      [-5.1, 4.9, 7],
+      [4.9, -4.9, 7],
     ];
 
     for (const [cx, cz, count] of reedClusters) {
@@ -985,6 +1054,242 @@ export class PondScene {
         this.reeds.push(stalk);
       }
     }
+
+    // 4. Vegetation boost (Andrew, Dec 16 2026): LOTS more plants.
+    // Instanced layers - cluster pads, duckweed, underwater beds,
+    // edge grass with cattails, bed algae - so the pond reads lush
+    // from the top view without burying the fish: the center lane
+    // stays comparatively open, planting thickens toward the edges
+    // and around the hero pads. Toggles: leaves = pads/duckweed/
+    // underwater/algae, reeds = edge grass/cattails.
+    const dummy = new THREE.Object3D();
+    const tint = new THREE.Color();
+    const gauss = () => (rng() + rng() + rng()) / 3 * 2 - 1; // -1..1, center-weighted
+    const keepLaneClear = (x, z) => {
+      // Nudge planting out of the central open-water lane.
+      if (Math.abs(x) < 2.3 && Math.abs(z) < 1.7) {
+        x += (x >= 0 ? 1 : -1) * (2.3 - Math.abs(x) + rng() * 0.7);
+      }
+      return [Math.max(-8.8, Math.min(8.8, x)), Math.max(-5.8, Math.min(5.8, z))];
+    };
+
+    // 4a. Cluster lily pads: small pads rafted around the hero pads
+    // and along the edges (84 instanced, bobbing in the render loop).
+    const clusterCount = 84;
+    const clusterMat = this.padMat.clone();
+    this.padMats.push(clusterMat); // style changes retint it too
+    const clusterPads = new THREE.InstancedMesh(
+      createLilyPadGeometry(1), clusterMat, clusterCount
+    );
+    clusterPads.castShadow = true;
+    clusterPads.receiveShadow = true;
+    const clusterStems = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.014, 0.024, Math.abs(this.bounds.floorY), 6),
+      stemMat, clusterCount
+    );
+    this.clusterPadItems = [];
+    for (let i = 0; i < clusterCount; i++) {
+      let x, z;
+      if (i % 3 === 2) {
+        // Edge band pad
+        const side = Math.floor(rng() * 4);
+        if (side === 0) { x = -8.4 + rng() * 1.6; z = gauss() * 5.2; }
+        else if (side === 1) { x = 6.8 + rng() * 1.6; z = gauss() * 5.2; }
+        else if (side === 2) { x = gauss() * 8.0; z = -5.5 + rng() * 1.3; }
+        else { x = gauss() * 8.0; z = 4.2 + rng() * 1.3; }
+      } else {
+        const [hx, hz] = padSpots[Math.floor(rng() * padSpots.length)];
+        x = hx + gauss() * 1.35;
+        z = hz + gauss() * 1.1;
+      }
+      [x, z] = keepLaneClear(x, z);
+      const scale = 0.17 + rng() * 0.3;
+      const rot = rng() * Math.PI * 2;
+      const phase = rng() * Math.PI * 2;
+      this.clusterPadItems.push({ x, z, scale, rot, phase });
+      dummy.position.set(x, 0.026, z);
+      dummy.rotation.set(0, rot, 0);
+      dummy.scale.setScalar(scale);
+      dummy.updateMatrix();
+      clusterPads.setMatrixAt(i, dummy.matrix);
+      tint.setHSL(0.32 + rng() * 0.05, 0.32, 0.82 + rng() * 0.18);
+      clusterPads.setColorAt(i, tint);
+      dummy.position.set(x, this.bounds.floorY * 0.5, z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      clusterStems.setMatrixAt(i, dummy.matrix);
+    }
+    this.clusterPadsMesh = clusterPads;
+    this.leavesGroup.add(clusterStems, clusterPads);
+
+    // 4b. Duckweed + floating leaves: hundreds of tiny discs in
+    // patches rafted against pads and edges (one instanced draw).
+    const duckCount = 750;
+    const duckweed = new THREE.InstancedMesh(
+      new THREE.CircleGeometry(1, 9).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({ roughness: 0.65 }),
+      duckCount
+    );
+    const patchCenters = [];
+    for (let i = 0; i < 30; i++) {
+      const [hx, hz] = padSpots[Math.floor(rng() * padSpots.length)];
+      patchCenters.push(keepLaneClear(hx + gauss() * 1.5, hz + gauss() * 1.2));
+    }
+    for (let i = 0; i < duckCount; i++) {
+      const [cx, cz] = patchCenters[i % patchCenters.length];
+      const x = cx + gauss() * 0.85;
+      const z = cz + gauss() * 0.7;
+      dummy.position.set(x, 0.016 + rng() * 0.014, z);
+      dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+      dummy.scale.setScalar(0.028 + rng() * 0.062);
+      dummy.updateMatrix();
+      duckweed.setMatrixAt(i, dummy.matrix);
+      tint.setHSL(0.27 + rng() * 0.09, 0.55 + rng() * 0.3, 0.3 + rng() * 0.24);
+      duckweed.setColorAt(i, tint);
+    }
+    this.leavesGroup.add(duckweed);
+
+    // 4c. Floating blossoms: small pink/white petals scattered near
+    // the flowering pads.
+    const blossomCount = 56;
+    const blossoms = new THREE.InstancedMesh(
+      new THREE.CircleGeometry(1, 8).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({ roughness: 0.55 }),
+      blossomCount
+    );
+    const flowerSpots = padSpots.filter((s) => s[3]);
+    for (let i = 0; i < blossomCount; i++) {
+      const [hx, hz] = flowerSpots[Math.floor(rng() * flowerSpots.length)];
+      dummy.position.set(hx + gauss() * 1.15, 0.032, hz + gauss() * 0.95);
+      dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+      dummy.scale.set(0.05 + rng() * 0.06, 1, 0.04 + rng() * 0.05);
+      dummy.updateMatrix();
+      blossoms.setMatrixAt(i, dummy.matrix);
+      tint.setHSL(0.92 + rng() * 0.05, 0.55, 0.78 + rng() * 0.16);
+      blossoms.setColorAt(i, tint);
+    }
+    this.leavesGroup.add(blossoms);
+
+    // 4d. Underwater plant beds: swaying blades + broad sword leaves
+    // rooted in the bed, thickest toward the edges and rocks.
+    this.swayMats = [];
+    const bladeGeom = createBladeGeometry();
+    const underMat = createSwayMaterial(0.07);
+    this.swayMats.push(underMat);
+    const bedCenters = [];
+    for (let i = 0; i < 34; i++) {
+      const a = rng() * Math.PI * 2;
+      const d = 2.6 + rng() * 5.6;
+      bedCenters.push(keepLaneClear(Math.cos(a) * d * 1.22, Math.sin(a) * d * 0.82));
+    }
+    const bladeCount = 680;
+    const blades = new THREE.InstancedMesh(bladeGeom, underMat, bladeCount);
+    blades.receiveShadow = true;
+    for (let i = 0; i < bladeCount; i++) {
+      const [cx, cz] = bedCenters[i % bedCenters.length];
+      dummy.position.set(
+        cx + gauss() * 0.75,
+        this.bounds.floorY,
+        cz + gauss() * 0.6
+      );
+      dummy.rotation.set((rng() - 0.5) * 0.35, rng() * Math.PI * 2, (rng() - 0.5) * 0.35);
+      dummy.scale.set(0.8 + rng() * 0.9, 0.75 + rng() * 1.35, 1);
+      dummy.updateMatrix();
+      blades.setMatrixAt(i, dummy.matrix);
+      tint.setHSL(0.33 + rng() * 0.06, 0.45, 0.75 + rng() * 0.45);
+      blades.setColorAt(i, tint);
+    }
+    this.leavesGroup.add(blades);
+
+    const swordCount = 150;
+    const swords = new THREE.InstancedMesh(bladeGeom, underMat, swordCount);
+    swords.receiveShadow = true;
+    for (let i = 0; i < swordCount; i++) {
+      const [cx, cz] = bedCenters[Math.floor(rng() * bedCenters.length)];
+      dummy.position.set(cx + gauss() * 0.9, this.bounds.floorY, cz + gauss() * 0.7);
+      dummy.rotation.set((rng() - 0.5) * 0.5, rng() * Math.PI * 2, (rng() - 0.5) * 0.5);
+      dummy.scale.set(2.6 + rng() * 1.8, 0.55 + rng() * 0.85, 1);
+      dummy.updateMatrix();
+      swords.setMatrixAt(i, dummy.matrix);
+      tint.setHSL(0.36 + rng() * 0.05, 0.5, 0.7 + rng() * 0.4);
+      swords.setColorAt(i, tint);
+    }
+    this.leavesGroup.add(swords);
+
+    // 4e. Bed algae/moss patches: soft dark-green discs carpeting
+    // the gravel so bare bed stops dominating the top view.
+    const algaeCount = 170;
+    const algae = new THREE.InstancedMesh(
+      new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({
+        map: createSoftDiscTexture(),
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        roughness: 1,
+      }),
+      algaeCount
+    );
+    algae.renderOrder = 0;
+    for (let i = 0; i < algaeCount; i++) {
+      const a = rng() * Math.PI * 2;
+      const d = Math.pow(rng(), 0.6) * 7.6;
+      dummy.position.set(
+        Math.cos(a) * d * 1.2,
+        this.bounds.floorY + 0.035 + rng() * 0.02,
+        Math.sin(a) * d * 0.8
+      );
+      dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+      dummy.scale.set(0.55 + rng() * 1.5, 1, 0.45 + rng() * 1.1);
+      dummy.updateMatrix();
+      algae.setMatrixAt(i, dummy.matrix);
+      tint.setHSL(0.34 + rng() * 0.07, 0.5, 0.16 + rng() * 0.14);
+      algae.setColorAt(i, tint);
+    }
+    this.leavesGroup.add(algae);
+
+    // 4f. Edge grass + cattails: a thick fringe ringing the pond,
+    // blades breaking the surface, brown heads on the tallest.
+    const edgeMat = createSwayMaterial(0.035);
+    this.swayMats.push(edgeMat);
+    const grassCount = 460;
+    const grass = new THREE.InstancedMesh(bladeGeom, edgeMat, grassCount);
+    grass.castShadow = true;
+    const headSpots = [];
+    for (let i = 0; i < grassCount; i++) {
+      const side = Math.floor(rng() * 4);
+      let x, z;
+      if (side === 0) { x = -8.7 + rng() * 1.9; z = gauss() * 5.4; }
+      else if (side === 1) { x = 6.8 + rng() * 1.9; z = gauss() * 5.4; }
+      else if (side === 2) { x = gauss() * 8.4; z = -5.7 + rng() * 1.6; }
+      else { x = gauss() * 8.4; z = 4.1 + rng() * 1.6; }
+      const h = 2.55 + rng() * 1.35;
+      dummy.position.set(x, this.bounds.floorY, z);
+      dummy.rotation.set((rng() - 0.5) * 0.22, rng() * Math.PI * 2, (rng() - 0.5) * 0.22);
+      dummy.scale.set(0.9 + rng() * 0.8, h, 1);
+      dummy.updateMatrix();
+      grass.setMatrixAt(i, dummy.matrix);
+      tint.setHSL(0.3 + rng() * 0.07, 0.48, 0.7 + rng() * 0.5);
+      grass.setColorAt(i, tint);
+      if (h > 3.25 && headSpots.length < 110) headSpots.push([x, z, h]);
+    }
+    this.reedsGroup.add(grass);
+
+    const heads = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.036, 0.036, 0.36, 8),
+      reedHeadMat, headSpots.length
+    );
+    heads.castShadow = true;
+    for (let i = 0; i < headSpots.length; i++) {
+      const [x, z, h] = headSpots[i];
+      dummy.position.set(x, this.bounds.floorY + h - 0.28, z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      heads.setMatrixAt(i, dummy.matrix);
+    }
+    this.reedsGroup.add(heads);
   }
 
   _initDragonfly() {
@@ -1401,6 +1706,32 @@ export class PondScene {
         const ph = pad.userData.phase;
         pad.position.y = 0.028 + Math.sin(this.elapsed * 1.4 + ph) * 0.008;
         pad.rotation.z = Math.sin(this.elapsed * 1.1 + ph) * 0.025;
+      }
+      if (this.clusterPadsMesh && this.clusterPadItems) {
+        const dummy = this._padDummy || (this._padDummy = new THREE.Object3D());
+        for (let i = 0; i < this.clusterPadItems.length; i++) {
+          const it = this.clusterPadItems[i];
+          dummy.position.set(
+            it.x,
+            0.026 + Math.sin(this.elapsed * 1.35 + it.phase) * 0.007,
+            it.z
+          );
+          dummy.rotation.set(
+            Math.sin(this.elapsed * 1.05 + it.phase) * 0.02,
+            it.rot,
+            Math.cos(this.elapsed * 0.9 + it.phase) * 0.02
+          );
+          dummy.scale.setScalar(it.scale);
+          dummy.updateMatrix();
+          this.clusterPadsMesh.setMatrixAt(i, dummy.matrix);
+        }
+        this.clusterPadsMesh.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    if (this.swayMats) {
+      for (const m of this.swayMats) {
+        if (m.userData.shader) m.userData.shader.uniforms.uSwayTime.value = this.elapsed;
       }
     }
 
