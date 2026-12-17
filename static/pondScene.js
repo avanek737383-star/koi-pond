@@ -600,15 +600,15 @@ export class PondScene {
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 1;
     this.sunLight.shadow.camera.far = 42;
-    const d = 16;
+    const d = 11.5; // tighter shadow frustum = crisper, less crawling
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     // Round 5: slightly deeper bias offsets - the gray koi in the Dec 9
     // recording showed crawling shadow acne on its curved flank.
-    this.sunLight.shadow.bias = -0.00035;
-    this.sunLight.shadow.normalBias = 0.05;
+    this.sunLight.shadow.bias = -0.0002;
+    this.sunLight.shadow.normalBias = 0.03;
     if ('intensity' in this.sunLight.shadow) this.sunLight.shadow.intensity = 0.55;
     this.scene.add(this.sunLight);
 
@@ -975,7 +975,7 @@ export class PondScene {
       const padMesh = new THREE.Mesh(createLilyPadGeometry(rad), padMats[i % padMats.length]);
       padMesh.rotation.y = rng() * Math.PI * 2;
       padMesh.castShadow = true;
-      padMesh.receiveShadow = true;
+      padMesh.receiveShadow = false; // flat pad self-shadow acne
       padGroup.add(padMesh);
 
       const stemH = Math.abs(this.bounds.floorY);
@@ -1093,7 +1093,7 @@ export class PondScene {
       createLilyPadGeometry(1), clusterMat, clusterCount
     );
     clusterPads.castShadow = true;
-    clusterPads.receiveShadow = true;
+    clusterPads.receiveShadow = false;
     const clusterStems = new THREE.InstancedMesh(
       new THREE.CylinderGeometry(0.014, 0.024, Math.abs(this.bounds.floorY), 6),
       stemMat, clusterCount

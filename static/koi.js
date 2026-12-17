@@ -438,7 +438,7 @@ export class KoiAgent {
     this.bodyGeom = buildBodyGeometry(this.length);
     this.bodyMesh = new THREE.Mesh(this.bodyGeom, bodyMat);
     this.bodyMesh.castShadow = true;
-    this.bodyMesh.receiveShadow = true;
+    this.bodyMesh.receiveShadow = false; // self-shadow acne flicker
     this.bodyMesh.userData.koiIndex = index;
     this.group.add(this.bodyMesh);
 
@@ -574,7 +574,7 @@ export class KoiAgent {
     const escapeDist = Math.hypot(bounds.halfW, bounds.halfD) + 6.0;
     this.target.set(
       this.pos.x + away.x * escapeDist,
-      Math.max(bounds.floorY + 0.45, Math.min(-0.26, this.pos.y)),
+      Math.max(bounds.floorY + 0.45, Math.min(-0.07 - 0.25 * this.length, this.pos.y)),
       this.pos.z + away.y * escapeDist
     );
     // Immediate constant burst velocity!
@@ -778,14 +778,19 @@ export class KoiAgent {
     this.pos.x += dirX * this.speed * safeDt;
     this.pos.z += dirZ * this.speed * safeDt;
 
+    // Keep the whole fish under the surface: dorsal fin top sits
+    // ~0.24*length above center, so center must stay below that plus
+    // clearance - otherwise backs/fins randomly break the surface
+    // mid-cruise instead of swimming out (Andrew, Dec 17 2026).
+    const surfaceCeiling = -0.07 - 0.25 * this.length;
     const desiredY = Math.max(
       bounds.floorY + 0.34,
-      Math.min(-0.15, this.target.y)
+      Math.min(surfaceCeiling, this.target.y)
     );
     const dy = desiredY - this.pos.y;
     const vertRate = this.state === 'feed' ? 2.8 : 0.85;
     this.pos.y += dy * Math.min(1, safeDt * vertRate);
-    this.pos.y = Math.max(bounds.floorY + 0.3, Math.min(-0.14, this.pos.y));
+    this.pos.y = Math.max(bounds.floorY + 0.3, Math.min(surfaceCeiling, this.pos.y));
 
     const targetPitch = Math.max(-0.34, Math.min(0.34, -dy * 0.42));
     this.pitch += (targetPitch - this.pitch) * Math.min(1, safeDt * 4.5);
@@ -796,7 +801,7 @@ export class KoiAgent {
 
     // Subtle surface swim wake ripples
     const rippleInterval = this.state === 'startle' ? 0.09 : 0.65;
-    if (this.pos.y > -0.45 && time - this.lastRippleTime > rippleInterval) {
+    if (this.pos.y > -0.7 && time - this.lastRippleTime > rippleInterval) {
       this.lastRippleTime = time;
       if (this.state === 'startle' || Math.random() < 0.45) {
         callbacks.onSwimRipple(
