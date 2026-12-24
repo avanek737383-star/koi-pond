@@ -1,6 +1,9 @@
 import { PondScene, POND_STYLES } from './pondScene.js';
 import { computeSunState, estimateFallbackCoords } from './sun.js';
 
+// Scripts (incl. Three.js) are in; scene build is next.
+window.__koiLoading?.(45, 'Building the pond…');
+
 const STORAGE_PREFS_KEY = 'koi_pond_prefs_v1';
 const STORAGE_GEO_KEY = 'koi_pond_geo_v1';
 
@@ -152,6 +155,8 @@ pond.setOptions({
   ambient: prefs.ambient,
 });
 pond.setViewMode(prefs.viewMode);
+window.__koiLoading?.(80, 'Waking the koi…');
+document.body.dataset.vegExtent = JSON.stringify(pond.vegetationExtent());
 document.body.dataset.viewMode = prefs.viewMode;
 
 // Responsive resize handling (portrait and landscape transitions).
@@ -735,8 +740,11 @@ clearStatsBtn.addEventListener('click', async () => {
 });
 
 
+let renderedFrames = 0;
 function animate() {
   requestAnimationFrame(animate);
   pond.updateAndRender();
+  // 100% only once real frames are on screen.
+  if (++renderedFrames === 3) window.__koiLoading?.(100, 'Ready');
 }
 animate();

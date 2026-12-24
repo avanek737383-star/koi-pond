@@ -536,6 +536,13 @@ export class PondScene {
       halfD: 5.5,
       floorY: -2.3,
     };
+    // Visible frustum half-extents (set by _computeViewBounds/resize).
+    // Vegetation is planted to these edges, not the fixed design box.
+    this.viewHalfW = 8.5;
+    this.viewHalfH = 5.5;
+    this._vegScale = { x: 1, z: 1 };
+    this._sceneryBuilt = false;
+    this._vegRebuildTimer = null;
 
     this.viewMode = 'top';
     this.cameraLerp = {
@@ -577,6 +584,14 @@ export class PondScene {
 
     this.scene.fog = new THREE.FogExp2(0x174d56, 0.018);
 
+    // Size bounds/frustum to the real screen BEFORE planting, so a
+    // big Mac window gets vegetation to its edges on first paint
+    // (Andrew, Dec 24 2026: fixed-box planting left a bare clump in
+    // the middle of the Mac screen).
+    this._computeViewBounds(
+      canvas.clientWidth || window.innerWidth,
+      canvas.clientHeight || window.innerHeight
+    );
     this._initLights();
     this._initEnvironment();
     this._initDragonfly();
@@ -862,6 +877,14 @@ export class PondScene {
   }
 
   _buildScenery() {
+    // Planting scale: design box is x ±8.5 / z ±5.5. On screens
+    // whose frustum is wider/taller (Mac), stretch PLACEMENT (never
+    // pad shapes) so surface vegetation runs edge to edge and crops
+    // off-screen, which Andrew explicitly said is fine. Never shrink
+    // below 1: portrait phones already crop the design box.
+    const SX = Math.max(1, this.viewHalfW / 8.5);
+    const SZ = Math.max(1, this.viewHalfH / 5.5);
+    this._vegScale = { x: SX, z: SZ };
     this.rocksGroup.clear();
     this.leavesGroup.clear();
     this.reedsGroup.clear();
@@ -889,9 +912,9 @@ export class PondScene {
       const angle = rng() * Math.PI * 2;
       const dist = i < 16 ? 3.2 + rng() * 9.5 : 0.8 + rng() * 4.8;
       m.position.set(
-        Math.cos(angle) * dist * 1.25,
+        Math.cos(angle) * dist * 1.25 * SX,
         this.bounds.floorY + scaleY * 0.38,
-        Math.sin(angle) * dist * 0.9
+        Math.sin(angle) * dist * 0.9 * SZ
       );
       m.scale.set(scaleXZ * (0.9 + rng() * 0.35), scaleY, scaleXZ * (0.9 + rng() * 0.35));
       m.rotation.set(rng() * 0.2, rng() * Math.PI * 2, rng() * 0.2);
@@ -964,7 +987,7 @@ export class PondScene {
       [-6.8, -4.2, 0.52, true],
       [1.3, 1.1, 0.4, false],
       [-1.6, -1.3, 0.43, false],
-    ];
+    ].map(([x, z, r, f]) => [x * SX, z * SZ, r, f]);
 
     for (let i = 0; i < padSpots.length; i++) {
       const [px, pz, rad, hasFlower] = padSpots[i];
@@ -1023,7 +1046,7 @@ export class PondScene {
       [5.0, 4.8, 8],
       [-5.1, 4.9, 7],
       [4.9, -4.9, 7],
-    ];
+    ].map(([x, z, c]) => [x * SX, z * SZ, c]);
 
     for (const [cx, cz, count] of reedClusters) {
       for (let i = 0; i < count; i++) {
@@ -1081,12 +1104,12 @@ export class PondScene {
       if (Math.abs(x) < 2.3 && Math.abs(z) < 1.7) {
         x += (x >= 0 ? 1 : -1) * (2.3 - Math.abs(x) + rng() * 0.7);
       }
-      return [Math.max(-8.8, Math.min(8.8, x)), Math.max(-5.8, Math.min(5.8, z))];
+      return [Math.max(-8.8 * SX, Math.min(8.8 * SX, x)), Math.max(-5.8 * SZ, Math.min(5.8 * SZ, z))];
     };
 
     // 4a. Cluster lily pads: small pads rafted around the hero pads
     // and along the edges (84 instanced, bobbing in the render loop).
-    const clusterCount = 84;
+    const clusterCount = 170;
     const clusterMat = this.padMat.clone();
     this.padMats.push(clusterMat); // style changes retint it too
     const clusterPads = new THREE.InstancedMesh(
@@ -1104,14 +1127,14 @@ export class PondScene {
       if (i % 3 === 2) {
         // Edge band pad
         const side = Math.floor(rng() * 4);
-        if (side === 0) { x = -8.4 + rng() * 1.6; z = gauss() * 5.2; }
-        else if (side === 1) { x = 6.8 + rng() * 1.6; z = gauss() * 5.2; }
-        else if (side === 2) { x = gauss() * 8.0; z = -5.5 + rng() * 1.3; }
-        else { x = gauss() * 8.0; z = 4.2 + rng() * 1.3; }
+        if (side === 0) { x = (-8.4 + rng() * 1.6) * SX; z = gauss() * 5.2 * SZ; }
+        else if (side === 1) { x = (6.8 + rng() * 1.6) * SX; z = gauss() * 5.2 * SZ; }
+        else if (side === 2) { x = gauss() * 8.0 * SX; z = (-5.5 + rng() * 1.3) * SZ; }
+        else { x = gauss() * 8.0 * SX; z = (4.2 + rng() * 1.3) * SZ; }
       } else {
         const [hx, hz] = padSpots[Math.floor(rng() * padSpots.length)];
-        x = hx + gauss() * 1.35;
-        z = hz + gauss() * 1.1;
+        x = hx + gauss() * 1.35 * SX;
+        z = hz + gauss() * 1.1 * SZ;
       }
       [x, z] = keepLaneClear(x, z);
       const scale = 0.17 + rng() * 0.3;
@@ -1136,7 +1159,7 @@ export class PondScene {
 
     // 4b. Duckweed + floating leaves: hundreds of tiny discs in
     // patches rafted against pads and edges (one instanced draw).
-    const duckCount = 750;
+    const duckCount = 1500;
     const duckweed = new THREE.InstancedMesh(
       new THREE.CircleGeometry(1, 9).rotateX(-Math.PI / 2),
       new THREE.MeshStandardMaterial({ roughness: 0.65 }),
@@ -1145,12 +1168,12 @@ export class PondScene {
     const patchCenters = [];
     for (let i = 0; i < 30; i++) {
       const [hx, hz] = padSpots[Math.floor(rng() * padSpots.length)];
-      patchCenters.push(keepLaneClear(hx + gauss() * 1.5, hz + gauss() * 1.2));
+      patchCenters.push(keepLaneClear(hx + gauss() * 1.5 * SX, hz + gauss() * 1.2 * SZ));
     }
     for (let i = 0; i < duckCount; i++) {
       const [cx, cz] = patchCenters[i % patchCenters.length];
-      const x = cx + gauss() * 0.85;
-      const z = cz + gauss() * 0.7;
+      const x = cx + gauss() * 0.85 * SX;
+      const z = cz + gauss() * 0.7 * SZ;
       dummy.position.set(x, 0.016 + rng() * 0.014, z);
       dummy.rotation.set(0, rng() * Math.PI * 2, 0);
       dummy.scale.setScalar(0.028 + rng() * 0.062);
@@ -1163,7 +1186,7 @@ export class PondScene {
 
     // 4c. Floating blossoms: small pink/white petals scattered near
     // the flowering pads.
-    const blossomCount = 56;
+    const blossomCount = 90;
     const blossoms = new THREE.InstancedMesh(
       new THREE.CircleGeometry(1, 8).rotateX(-Math.PI / 2),
       new THREE.MeshStandardMaterial({ roughness: 0.55 }),
@@ -1172,7 +1195,7 @@ export class PondScene {
     const flowerSpots = padSpots.filter((s) => s[3]);
     for (let i = 0; i < blossomCount; i++) {
       const [hx, hz] = flowerSpots[Math.floor(rng() * flowerSpots.length)];
-      dummy.position.set(hx + gauss() * 1.15, 0.032, hz + gauss() * 0.95);
+      dummy.position.set(hx + gauss() * 1.15 * SX, 0.032, hz + gauss() * 0.95 * SZ);
       dummy.rotation.set(0, rng() * Math.PI * 2, 0);
       dummy.scale.set(0.05 + rng() * 0.06, 1, 0.04 + rng() * 0.05);
       dummy.updateMatrix();
@@ -1192,9 +1215,9 @@ export class PondScene {
     for (let i = 0; i < 34; i++) {
       const a = rng() * Math.PI * 2;
       const d = 2.6 + rng() * 5.6;
-      bedCenters.push(keepLaneClear(Math.cos(a) * d * 1.22, Math.sin(a) * d * 0.82));
+      bedCenters.push(keepLaneClear(Math.cos(a) * d * 1.22 * SX, Math.sin(a) * d * 0.82 * SZ));
     }
-    const bladeCount = 680;
+    const bladeCount = 1050;
     const blades = new THREE.InstancedMesh(bladeGeom, underMat, bladeCount);
     blades.receiveShadow = true;
     for (let i = 0; i < bladeCount; i++) {
@@ -1213,7 +1236,7 @@ export class PondScene {
     }
     this.leavesGroup.add(blades);
 
-    const swordCount = 150;
+    const swordCount = 220;
     const swords = new THREE.InstancedMesh(bladeGeom, underMat, swordCount);
     swords.receiveShadow = true;
     for (let i = 0; i < swordCount; i++) {
@@ -1230,7 +1253,7 @@ export class PondScene {
 
     // 4e. Bed algae/moss patches: soft dark-green discs carpeting
     // the gravel so bare bed stops dominating the top view.
-    const algaeCount = 170;
+    const algaeCount = 280;
     const algae = new THREE.InstancedMesh(
       new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2),
       new THREE.MeshStandardMaterial({
@@ -1247,9 +1270,9 @@ export class PondScene {
       const a = rng() * Math.PI * 2;
       const d = Math.pow(rng(), 0.6) * 7.6;
       dummy.position.set(
-        Math.cos(a) * d * 1.2,
+        Math.cos(a) * d * 1.2 * SX,
         this.bounds.floorY + 0.035 + rng() * 0.02,
-        Math.sin(a) * d * 0.8
+        Math.sin(a) * d * 0.8 * SZ
       );
       dummy.rotation.set(0, rng() * Math.PI * 2, 0);
       dummy.scale.set(0.55 + rng() * 1.5, 1, 0.45 + rng() * 1.1);
@@ -1264,17 +1287,17 @@ export class PondScene {
     // blades breaking the surface, brown heads on the tallest.
     const edgeMat = createSwayMaterial(0.035);
     this.swayMats.push(edgeMat);
-    const grassCount = 460;
+    const grassCount = 720;
     const grass = new THREE.InstancedMesh(bladeGeom, edgeMat, grassCount);
     grass.castShadow = true;
     const headSpots = [];
     for (let i = 0; i < grassCount; i++) {
       const side = Math.floor(rng() * 4);
       let x, z;
-      if (side === 0) { x = -8.7 + rng() * 1.9; z = gauss() * 5.4; }
-      else if (side === 1) { x = 6.8 + rng() * 1.9; z = gauss() * 5.4; }
-      else if (side === 2) { x = gauss() * 8.4; z = -5.7 + rng() * 1.6; }
-      else { x = gauss() * 8.4; z = 4.1 + rng() * 1.6; }
+      if (side === 0) { x = (-8.7 + rng() * 1.9) * SX; z = gauss() * 5.4 * SZ; }
+      else if (side === 1) { x = (6.8 + rng() * 1.9) * SX; z = gauss() * 5.4 * SZ; }
+      else if (side === 2) { x = gauss() * 8.4 * SX; z = (-5.7 + rng() * 1.6) * SZ; }
+      else { x = gauss() * 8.4 * SX; z = (4.1 + rng() * 1.6) * SZ; }
       const h = 2.55 + rng() * 1.35;
       dummy.position.set(x, this.bounds.floorY, z);
       dummy.rotation.set((rng() - 0.5) * 0.22, rng() * Math.PI * 2, (rng() - 0.5) * 0.22);
@@ -1301,6 +1324,18 @@ export class PondScene {
       heads.setMatrixAt(i, dummy.matrix);
     }
     this.reedsGroup.add(heads);
+    this._sceneryBuilt = true;
+    this._vegStats = { clusterCount, duckCount, blossomCount, bladeCount, grassCount };
+  }
+
+  vegetationExtent() {
+    return {
+      viewHalfW: +this.viewHalfW.toFixed(2),
+      viewHalfH: +this.viewHalfH.toFixed(2),
+      vegScaleX: +this._vegScale.x.toFixed(2),
+      vegScaleZ: +this._vegScale.z.toFixed(2),
+      ...(this._vegStats || {}),
+    };
   }
 
   _initDragonfly() {
@@ -1471,18 +1506,7 @@ export class PondScene {
     this.renderer.setSize(w, h, false);
     this.refractionRT.setSize(Math.max(256, Math.round(w * dpr * 0.65)), Math.max(256, Math.round(h * dpr * 0.65)));
 
-    // Scale pond size dynamically from screen resolution and aspect ratio (never a rigid fixed box)
-    const aspect = w / h;
-    const areaScale = Math.max(0.78, Math.min(1.38, Math.sqrt((w * h) / (1280 * 760))));
-    const baseHalfD = (5.4 * areaScale) / Math.pow(Math.min(aspect, 1.0), 0.36);
-    this.bounds.halfD = Math.max(4.4, Math.min(10.5, baseHalfD));
-    this.bounds.halfW = Math.max(3.1, Math.min(17.0, this.bounds.halfD * aspect));
-
-    // Orthographic frustum covers pond bounds with screen aspect
-    // matched exactly (no anisotropic stretch in portrait, where
-    // bounds halfW clamps): uniform scale, edges identical to center.
-    const frustumHalfH = Math.max(this.bounds.halfD, this.bounds.halfW / aspect);
-    const frustumHalfW = frustumHalfH * aspect;
+    const { frustumHalfW, frustumHalfH } = this._computeViewBounds(w, h);
     this.camera.left = -frustumHalfW;
     this.camera.right = frustumHalfW;
     this.camera.top = frustumHalfH;
@@ -1492,6 +1516,52 @@ export class PondScene {
     if (!this.cameraLerp.active && this.viewMode !== '3d') {
       this._snapCameraToMode(this.viewMode);
     }
+
+    // Shadow frustum follows the wider Mac frustum so edge pads
+    // still cast/receive correctly.
+    if (this.sunLight) {
+      const d = Math.max(11.5, frustumHalfW + 1.5, frustumHalfH + 1.5);
+      const sc = this.sunLight.shadow.camera;
+      if (Math.abs(sc.right - d) > 0.01) {
+        sc.left = -d; sc.right = d; sc.top = d; sc.bottom = -d;
+        sc.updateProjectionMatrix();
+      }
+    }
+
+    // Replant (debounced) when the screen grows/shrinks enough that
+    // vegetation would stop reaching the edges - e.g. dragging the
+    // Mac window bigger or rotating a tablet.
+    if (this._sceneryBuilt) {
+      const needX = Math.max(1, this.viewHalfW / 8.5);
+      const needZ = Math.max(1, this.viewHalfH / 5.5);
+      if (Math.abs(needX / this._vegScale.x - 1) > 0.06 ||
+          Math.abs(needZ / this._vegScale.z - 1) > 0.06) {
+        clearTimeout(this._vegRebuildTimer);
+        this._vegRebuildTimer = setTimeout(() => {
+          this._buildScenery();
+          const style = POND_STYLES[this.options.style] || POND_STYLES.zen;
+          this.rockMat.color.set(style.rockColor);
+          document.body.dataset.vegExtent = JSON.stringify(this.vegetationExtent());
+        }, 450);
+      }
+    }
+  }
+
+  _computeViewBounds(w, h) {
+    // Scale pond size dynamically from screen resolution and aspect
+    // ratio (never a rigid fixed box).
+    const aspect = Math.max(1, w) / Math.max(1, h);
+    const areaScale = Math.max(0.78, Math.min(1.38, Math.sqrt((w * h) / (1280 * 760))));
+    const baseHalfD = (5.4 * areaScale) / Math.pow(Math.min(aspect, 1.0), 0.36);
+    this.bounds.halfD = Math.max(4.4, Math.min(10.5, baseHalfD));
+    this.bounds.halfW = Math.max(3.1, Math.min(17.0, this.bounds.halfD * aspect));
+    // Orthographic frustum covers pond bounds with screen aspect
+    // matched exactly (no anisotropic stretch in portrait).
+    const frustumHalfH = Math.max(this.bounds.halfD, this.bounds.halfW / aspect);
+    const frustumHalfW = frustumHalfH * aspect;
+    this.viewHalfW = frustumHalfW;
+    this.viewHalfH = frustumHalfH;
+    return { frustumHalfW, frustumHalfH };
   }
 
   _computeModeCamera(mode) {

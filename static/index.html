@@ -14,8 +14,86 @@
   <link rel="apple-touch-icon" href="/static/icon.svg" />
   <script>if (window.self !== window.top) document.documentElement.classList.add('embedded');</script>
   <link rel="stylesheet" href="/static/styles.css" />
+  <style>
+    /* Loading overlay (Andrew, Dec 24 2026): inline so the percentage is
+       on screen before styles.css / app.js / Three.js finish loading -
+       opening the raw link on the Mac showed no loading % at all. */
+    #pond-loading { position: fixed; inset: 0; z-index: 100; display: flex;
+      align-items: center; justify-content: center;
+      background: radial-gradient(120% 120% at 50% 35%, #14505c 0%, #0c273b 70%);
+      color: #f3f9fa; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
+      transition: opacity .45s ease; }
+    #pond-loading.done { opacity: 0; pointer-events: none; }
+    #pond-loading .load-card { text-align: center; padding: 28px 34px; min-width: min(320px, 84vw); }
+    #pond-loading .load-title { font-size: 28px; font-weight: 700; letter-spacing: .02em; }
+    #pond-loading .load-pct { font-size: 54px; font-weight: 800; line-height: 1.15;
+      font-variant-numeric: tabular-nums; color: #4cd4c0; }
+    #pond-loading .load-bar { height: 10px; border-radius: 999px; overflow: hidden;
+      background: rgba(255,255,255,.16); margin: 14px 0 12px; }
+    #pond-loading .load-fill { height: 100%; width: 5%; border-radius: 999px;
+      background: linear-gradient(90deg, #2fae8f, #4cd4c0); transition: width .35s ease; }
+    #pond-loading .load-label { font-size: 15px; color: rgba(226,240,244,.85); min-height: 1.3em; }
+    #pond-loading .load-reload { display: none; margin-top: 16px; padding: 10px 22px;
+      border: 0; border-radius: 999px; background: #4cd4c0; color: #07332e;
+      font-size: 15px; font-weight: 700; cursor: pointer; }
+  </style>
 </head>
 <body data-theme="light" data-view-mode="top">
+  <div id="pond-loading" role="status" aria-live="polite" aria-label="Loading Koi Pond">
+    <div class="load-card">
+      <div class="load-title">Koi Pond</div>
+      <div class="load-pct" id="pond-load-pct">5%</div>
+      <div class="load-bar"><div class="load-fill" id="pond-load-fill"></div></div>
+      <div class="load-label" id="pond-load-label">Loading the pond…</div>
+      <button class="load-reload" id="pond-load-reload" type="button">Reload</button>
+    </div>
+  </div>
+  <script>
+    // Truthful staged progress: app.js reports real checkpoints
+    // (scripts in -> scene built -> first frames rendered = 100%).
+    // The % never goes backwards and 100% only shows once the pond
+    // is actually rendering; it stays visible a beat before fading.
+    (function () {
+      var started = Date.now();
+      var shown = 5;
+      var finished = false;
+      var pctEl = document.getElementById('pond-load-pct');
+      var fillEl = document.getElementById('pond-load-fill');
+      var labelEl = document.getElementById('pond-load-label');
+      var reloadEl = document.getElementById('pond-load-reload');
+      reloadEl.addEventListener('click', function () { location.reload(); });
+      window.__koiLoading = function (pct, label) {
+        if (finished) return;
+        shown = Math.max(shown, Math.min(100, Math.round(pct)));
+        pctEl.textContent = shown + '%';
+        fillEl.style.width = shown + '%';
+        if (label) labelEl.textContent = label;
+        if (shown >= 100) {
+          finished = true;
+          var hold = Math.max(350, 800 - (Date.now() - started));
+          setTimeout(function () {
+            document.getElementById('pond-loading').classList.add('done');
+            setTimeout(function () {
+              var el = document.getElementById('pond-loading');
+              if (el) el.remove();
+            }, 600);
+          }, hold);
+        }
+      };
+      setTimeout(function () {
+        if (!finished) {
+          labelEl.textContent = 'Still loading… check the connection, then reload.';
+          reloadEl.style.display = 'inline-block';
+        }
+      }, 20000);
+      window.addEventListener('error', function () {
+        if (!finished) {
+          labelEl.textContent = 'Something failed while loading the pond.';
+          reloadEl.style.display = 'inline-block';
+        }
+      });
+    })();
+  </script>
   <canvas id="pond-canvas" aria-label="Interactive Koi Pond"></canvas>
 
   <header class="hud-bar">
