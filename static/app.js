@@ -163,13 +163,28 @@ document.body.dataset.viewMode = prefs.viewMode;
 // Orientation changes report stale sizes for a beat, so resize
 // now and again once the transition settles.
 let resizeRaf = null;
+let resizeSettleTimer = null;
+let lastResizeW = 0;
+let lastResizeH = 0;
 function schedulePondResize() {
   if (resizeRaf) cancelAnimationFrame(resizeRaf);
   resizeRaf = requestAnimationFrame(() => {
     resizeRaf = null;
+    // Only real size changes reach the pond (Dec 25 2026): iOS fires
+    // visualViewport/ResizeObserver bursts that used to stack settle
+    // timers and reallocate the render targets over and over.
+    if (window.innerWidth === lastResizeW && window.innerHeight === lastResizeH) return;
+    lastResizeW = window.innerWidth;
+    lastResizeH = window.innerHeight;
     pond.resize(window.innerWidth, window.innerHeight);
   });
-  setTimeout(() => pond.resize(window.innerWidth, window.innerHeight), 300);
+  clearTimeout(resizeSettleTimer);
+  resizeSettleTimer = setTimeout(() => {
+    if (window.innerWidth === lastResizeW && window.innerHeight === lastResizeH) return;
+    lastResizeW = window.innerWidth;
+    lastResizeH = window.innerHeight;
+    pond.resize(window.innerWidth, window.innerHeight);
+  }, 300);
 }
 const resizeObserver = new ResizeObserver(schedulePondResize);
 resizeObserver.observe(document.body);

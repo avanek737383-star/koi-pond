@@ -125,5 +125,24 @@ class TestKoiPondBackend(unittest.TestCase):
             self.assertEqual(ctx.exception.code, 404)
 
 
+class TestAdaptiveQualityRegression(unittest.TestCase):
+    """v1.2.6 (Andrew, Dec 25 2026): long phone session went glitchy."""
+
+    def test_adaptive_quality_hooks_present(self) -> None:
+        root = Path(__file__).parent
+        pond = (root / "static" / "pondScene.js").read_text()
+        koi = (root / "static" / "koi.js").read_text()
+        app = (root / "static" / "app.js").read_text()
+        self.assertIn("_qualitySettings()", pond)
+        self.assertIn("pointer: coarse", pond)
+        self.assertIn("this._frameEmaMs > 24", pond)
+        self.assertIn("key === this._lastResizeKey", pond)
+        self.assertIn("obj.geometry.dispose()", pond)
+        self.assertIn("this._pelletGeom", pond)
+        self.assertIn("(frameCount + this.index) % 2 === 0", koi)
+        self.assertIn("clearTimeout(resizeSettleTimer)", app)
+        self.assertEqual((root / "VERSION").read_text().strip(), "1.2.6")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -581,7 +581,7 @@ export class KoiAgent {
     this.speed = 5.4;
   }
 
-  update(dt, time, bounds, allKoi, pellets, callbacks) {
+  update(dt, time, bounds, allKoi, pellets, callbacks, frameCount = 0) {
     const safeDt = Math.min(dt, 0.05);
     this.glideClock += safeDt;
 
@@ -859,8 +859,14 @@ export class KoiAgent {
     // left at the rest pose, so light and received shadows were sampled
     // against a shape the fish no longer had - the crawling shadow and
     // specular artifacts on the gray koi in the Dec 9 recording.
-    // Recompute so shading rides the actual swimming surface.
-    this.bodyGeom.computeVertexNormals();
+    // Recompute so shading rides the actual swimming surface -- but
+    // staggered (Dec 25 2026): half the fish per frame, alternating, so
+    // normals refresh at ~30Hz per fish instead of every fish paying
+    // computeVertexNormals every frame on a hot phone. The deform
+    // itself still runs every frame, so swimming never steps.
+    if ((frameCount + this.index) % 2 === 0) {
+      this.bodyGeom.computeVertexNormals();
+    }
     deformGeom(this.tailGeom);
     deformGeom(this.dorsalGeom);
 

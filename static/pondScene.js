@@ -495,6 +495,23 @@ export class PondScene {
   constructor(canvas, callbacks) {
     this.canvas = canvas;
     this.callbacks = callbacks;
+    // Adaptive quality (Andrew, Dec 25 2026: after ~12 min on his phone
+    // the fish went super glitchy and the launcher Awake tap stopped
+    // landing). The pond renders the scene three times a frame (shadow
+    // map, refraction target, main pass) at up to DPR 2, so a phone
+    // heats up, throttles, and frame times fall apart. Touch devices
+    // start one step down (DPR cap 1.5, smaller refraction target,
+    // 1024 shadow map) and the frame-time monitor below steps quality
+    // down further -- never back up mid-session, so it cannot oscillate
+    // -- if frames stay slow. Fish keep swimming; only pixels give.
+    this._coarsePointer = !!(
+      window.matchMedia && window.matchMedia('(pointer: coarse)').matches
+    );
+    this._quality = this._coarsePointer ? 1 : 0;
+    this._frameEmaMs = 16;
+    this._frameCount = 0;
+    this._lastResizeKey = '';
+    this._lastSize = { w: 0, h: 0 };
 
     this.scene = new THREE.Scene();
     // Orthographic straight top-down (Andrew, Dec 17 2026): same scale
@@ -612,7 +629,8 @@ export class PondScene {
     this.sunLight = new THREE.DirectionalLight(0xfff5e0, 1.85);
     this.sunLight.position.set(7, 15, 6);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    const shadowSize = this._coarsePointer ? 1024 : 2048;
+    this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
     this.sunLight.shadow.camera.near = 1;
     this.sunLight.shadow.camera.far = 42;
     const d = 11.5; // tighter shadow frustum = crisper, less crawling
@@ -885,9 +903,20 @@ export class PondScene {
     const SX = Math.max(1, this.viewHalfW / 8.5);
     const SZ = Math.max(1, this.viewHalfH / 5.5);
     this._vegScale = { x: SX, z: SZ };
-    this.rocksGroup.clear();
-    this.leavesGroup.clear();
-    this.reedsGroup.clear();
+    // Dispose the old planting's GPU resources: clear() alone orphaned
+    // geometries/materials/textures on every resize replant, so a long
+    // session that rotated/resized kept growing GPU memory (Dec 25).
+    for (const group of [this.rocksGroup, this.leavesGroup, this.reedsGroup]) {
+      group.traverse((obj) => {
+        if (obj.geometry) obj.geometry.dispose();
+        const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+        for (const m of mats) {
+          if (m.map) m.map.dispose();
+          m.dispose();
+        }
+      });
+      group.clear();
+    }
     this.lilyPads = [];
     this.reeds = [];
 
@@ -1497,14 +1526,36 @@ export class PondScene {
     );
   }
 
+  // Quality ladder: [DPR cap, refraction scale]. Scale 0 = skip the
+  // refraction pass entirely (water falls back to its tint shading).
+  _qualitySettings() {
+    return [
+      { dprCap: 2, refraction: 0.65 },
+      { dprCap: 1.5, refraction: 0.5 },
+      { dprCap: 1.25, refraction: 0.4 },
+      { dprCap: 1, refraction: 0 },
+    ][this._quality];
+  }
+
   resize(width, height) {
-    const w = Math.max(1, width);
-    const h = Math.max(1, height);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(width));
+    const h = Math.max(1, Math.round(height));
+    const { dprCap, refraction } = this._qualitySettings();
+    const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
+    // Same-size resize is a no-op (Dec 25 2026): ResizeObserver +
+    // visualViewport + the settle timer could re-fire resize with the
+    // identical size, and every call reallocates the refraction target
+    // and drawing buffer -- a visible hitch each time on the phone.
+    const key = `${w}x${h}@${dpr}q${this._quality}`;
+    if (key === this._lastResizeKey) return;
+    this._lastResizeKey = key;
+    this._lastSize = { w, h };
 
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
-    this.refractionRT.setSize(Math.max(256, Math.round(w * dpr * 0.65)), Math.max(256, Math.round(h * dpr * 0.65)));
+    if (refraction > 0) {
+      this.refractionRT.setSize(Math.max(256, Math.round(w * dpr * refraction)), Math.max(256, Math.round(h * dpr * refraction)));
+    }
 
     const { frustumHalfW, frustumHalfH } = this._computeViewBounds(w, h);
     this.camera.left = -frustumHalfW;
@@ -1629,11 +1680,18 @@ export class PondScene {
     const wz = (normY * 2 - 1) * this.bounds.halfD;
     this.spawnRipple(wx, wz, 1.05);
 
-    const pelletGeom = new THREE.SphereGeometry(0.068, 10, 10);
-    const pelletMat = new THREE.MeshStandardMaterial({
-      color: 0xd99248,
-      roughness: 0.72,
-    });
+    // Shared geometry/material (Dec 25 2026): a fresh pair per feeding
+    // was never disposed when pellets were eaten, leaking GPU buffers
+    // a little more with every double-tap.
+    if (!this._pelletGeom) {
+      this._pelletGeom = new THREE.SphereGeometry(0.068, 10, 10);
+      this._pelletMat = new THREE.MeshStandardMaterial({
+        color: 0xd99248,
+        roughness: 0.72,
+      });
+    }
+    const pelletGeom = this._pelletGeom;
+    const pelletMat = this._pelletMat;
 
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
@@ -1709,8 +1767,29 @@ export class PondScene {
   }
 
   updateAndRender() {
-    const dt = Math.min(this.clock.getDelta(), 0.05);
+    const rawDt = this.clock.getDelta();
+    const dt = Math.min(rawDt, 0.05);
     this.elapsed += dt;
+    this._frameCount++;
+    // Frame-time monitor (Dec 25 2026): ignore the first second and
+    // any huge gap (tab switch / screen lock is not slowness), then if
+    // frames average worse than ~42fps over a sustained window, step
+    // quality down once and re-check. Down-only: thermal throttling
+    // does not recover because we asked nicely, and stepping back up
+    // would just re-heat the phone and oscillate.
+    if (this._frameCount > 60 && rawDt > 0 && rawDt < 0.25) {
+      this._frameEmaMs += (rawDt * 1000 - this._frameEmaMs) * 0.04;
+      if (
+        this._frameCount % 120 === 0 &&
+        this._frameEmaMs > 24 &&
+        this._quality < 3
+      ) {
+        this._quality++;
+        this._frameEmaMs = 16;
+        document.body.dataset.pondQuality = String(this._quality);
+        if (this._lastSize.w) this.resize(this._lastSize.w, this._lastSize.h);
+      }
+    }
 
     this.waterUniforms.uTime.value = this.elapsed;
     // Moving light (Andrew, Dec 8 2026): the drifting daylight/moonlight
@@ -1789,7 +1868,7 @@ export class PondScene {
       },
     };
     for (let i = 0; i < this.koiList.length; i++) {
-      this.koiList[i].update(dt, this.elapsed, this.bounds, this.koiList, this.pellets, koiCallbacks);
+      this.koiList[i].update(dt, this.elapsed, this.bounds, this.koiList, this.pellets, koiCallbacks, this._frameCount);
     }
 
     if (this.options.leaves) {
@@ -1799,7 +1878,7 @@ export class PondScene {
         pad.position.y = (pad.userData.baseY || 0.034) + Math.sin(this.elapsed * 1.4 + ph) * 0.004;
         pad.rotation.z = Math.sin(this.elapsed * 1.1 + ph) * 0.025;
       }
-      if (this.clusterPadsMesh && this.clusterPadItems) {
+      if (this.clusterPadsMesh && this.clusterPadItems && this._frameCount % 2 === 0) {
         const dummy = this._padDummy || (this._padDummy = new THREE.Object3D());
         for (let i = 0; i < this.clusterPadItems.length; i++) {
           const it = this.clusterPadItems[i];
@@ -1861,7 +1940,8 @@ export class PondScene {
     }
 
     // Real water refraction pass when camera is above water surface
-    const aboveWater = this.camera.position.y > 0.08;
+    const aboveWater =
+      this.camera.position.y > 0.08 && this._qualitySettings().refraction > 0;
     this.waterUniforms.uUseRefraction.value = aboveWater ? 1.0 : 0.0;
     if (aboveWater) {
       // Above-water vegetation must NOT be in the refraction target:
