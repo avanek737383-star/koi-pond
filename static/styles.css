@@ -81,9 +81,25 @@ body {
 /* Inside the Service Launcher, Music + Options share the launcher's
    52px Awake/X row instead of sliding underneath it. */
 html.embedded .hud-bar {
+  /* Align with the Aero Awake sun row: safe-area + 28px top, 44px tall
+     (was safe + 10px / 52px pills, sitting visibly above the sun --
+     Andrew Dec 28 2026). */
+  top: calc(env(safe-area-inset-top) + 28px);
   right: calc(env(safe-area-inset-right) + 222px);
   flex-wrap: nowrap;
   justify-content: flex-start;
+}
+html.embedded .pill-btn {
+  height: 44px;
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  /* Landscape Awake sun sits at top:6px, 40px tall, left of the rail. */
+  html.embedded .hud-bar {
+    top: 6px;
+  }
+  html.embedded .pill-btn {
+    height: 40px;
+  }
 }
 html.embedded .hud-right {
   margin-left: 0;

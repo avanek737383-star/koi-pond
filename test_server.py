@@ -141,7 +141,7 @@ class TestAdaptiveQualityRegression(unittest.TestCase):
         self.assertIn("this._pelletGeom", pond)
         self.assertIn("(frameCount + this.index) % 2 === 0", koi)
         self.assertIn("clearTimeout(resizeSettleTimer)", app)
-        self.assertEqual((root / "VERSION").read_text().strip(), "1.2.6")
+        self.assertEqual((root / "VERSION").read_text().strip(), "1.2.7")
 
 
 if __name__ == "__main__":
